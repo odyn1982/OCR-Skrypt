@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo   OCR KOMPUTER 1: AMD Ryzen 7 1700 + GTX 1050 Ti - v11
+echo   OCR KOMPUTER 1: AMD Ryzen 7 1700 + GTX 1050 Ti - v12
 echo   Tryb CPU 8 watkow + polski slownik + przypisy
 echo ============================================================
 echo.

@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v11 (300 DPI dla przypisow i tabel + ranking czestosci slow w slowniku PL + heurystyka Calibre + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v12 (poprawiona detekcja kreski przypisow bez zlewania slow + 300 DPI przypisy/tabele + ranking czestosci + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -995,6 +995,8 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
 
     s = re.sub(r"\b([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})\b", _fix_stray_hyphen, s)
 
+    if "&quot;" in s:
+        s = s.replace("&quot;", '"')
     s = re.sub(r'"([^"\n]{1,140}?)"', r"„\1”", s)
     s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"\n\(\)]{1,80}?)"\)', r'(„\1”)', s)
     s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)', "”", s)
@@ -1390,8 +1392,10 @@ def detect_diagonal_split(crop_bgr) -> tuple[str, tuple[int, int, int, int]] | N
 
 def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int]] | None = None) -> list[tuple[float, tuple[int, int, int, int]]]:
     """
-    Wykrywa krotka pozioma kreske oddzielajaca przypisy dolne (w dolnej czesci strony,
-    lewy margines, szerokosc 12-45% strony), aby przypis nie sklejal sie z ostatnim akapitem.
+    Wykrywa krotka pozioma kreske oddzielajaca przypisy dolne.
+    Wymaga pelnej izolacji kreski (czyste biale pasy nad i pod kreska oraz brak tekstu
+    w tym samym wierszu po prawej i po lewej), bez szerokiego domykania morfologicznego,
+    dzieki czemu gesty wiersz tekstu (np. 'skoncentrowane') nigdy nie zostaje pomylony z kreska.
     """
     import cv2
     import numpy as np
@@ -1403,19 +1407,55 @@ def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int
     for (tx0, ty0, tx1, ty1) in exclude_bboxes:
         bw[max(0, ty0 - 4):min(H, ty1 + 4), max(0, tx0 - 4):min(W, tx1 + 4)] = 0
 
-    bw_h = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))
-    h_open = cv2.morphologyEx(bw_h, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, int(W * 0.12)), 1)))
+    # Domkniecie najwyzej 1x2 px (lata pojedyncza przerwe skanu, nie skleja odstepow miedzy literami!)
+    bw_h = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((1, 2), np.uint8))
+    min_w = max(45, int(W * 0.14))
+    h_open = cv2.morphologyEx(bw_h, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_w, 1)))
     n, _lab, st, _ = cv2.connectedComponentsWithStats(h_open, connectivity=8)
+
+    body_xs = np.where(bw[int(H * 0.15):int(H * 0.85), :] > 0)[1]
+    left_margin = int(np.percentile(body_xs, 1)) if len(body_xs) > 100 else int(W * 0.08)
+
+    gap_v = max(6, int(round(H * 0.008)))
+    max_h = max(6, int(round(H * 0.006)))
 
     rules = []
     for i in range(1, n):
         x, y, w, h, _area = st[i]
-        if y >= int(H * 0.70) and y <= int(H * 0.93) and x <= int(W * 0.22) and (W * 0.12 <= w <= W * 0.48) and h <= 11:
-            # Upewnij sie, ze ponizej kreski jest rzeczywiscie tekst przypisu
-            below_ink = (bw[min(H, y + h + 3):min(H, y + h + 45), x:min(W, x + int(W * 0.6))]).sum()
-            if below_ink > 40:
-                rules.append((float(y), (int(x), int(y), int(w), int(h))))
-    rules.sort(key=lambda r: r[0])
+        if not (int(H * 0.62) <= y <= int(H * 0.94)):
+            continue
+        if not (min_w <= w <= int(W * 0.48)):
+            continue
+        if h > max_h:
+            continue
+        if abs(x - left_margin) > int(W * 0.08) and x > int(W * 0.18):
+            continue
+
+        # 1) Izolacja pionowa: bialy odstep bezposrednio nad i pod kreska
+        above_roi = bw[max(0, y - gap_v - 2):max(0, y - 2), x:x + w]
+        below_gap = bw[min(H, y + h + 2):min(H, y + h + gap_v + 2), x:x + w]
+        if above_roi.size > 0 and above_roi.mean() > 0.015:
+            continue
+        if below_gap.size > 0 and below_gap.mean() > 0.015:
+            continue
+
+        # 2) Izolacja pozioma: brak tekstu w tym samym wierszu po prawej i po lewej
+        right_roi = bw[max(0, y - 4):min(H, y + h + 4), min(W, x + w + 8):min(W, int(W * 0.95))]
+        if right_roi.size > 0 and right_roi.mean() > 0.012:
+            continue
+        left_roi = bw[max(0, y - 4):min(H, y + h + 4), max(0, left_margin - 4):max(0, x - 6)]
+        if left_roi.size > 0 and left_roi.mean() > 0.02:
+            continue
+
+        # 3) Ponizej bialego odstepu musi istniec tekst przypisu
+        below_text = bw[min(H, y + h + gap_v):min(H, y + h + int(H * 0.10)), max(0, x - 10):min(W, int(W * 0.92))]
+        if int(below_text.sum()) < 40:
+            continue
+
+        rules.append((float(y), (int(x), int(y), int(w), int(h))))
+
+    # Wybierz najnizszy poprawny separator przypisow
+    rules.sort(key=lambda r: r[0], reverse=True)
     return rules[:1]
 
 
@@ -1811,8 +1851,8 @@ def assemble_page_markdown(
         m = re.match(r"^(\d{1,2})\s+(.+)$", t)
         if m:
             num, rest = m.group(1), m.group(2)
-            return f'<p class="footnote"><sup>{html.escape(num)}</sup> {html.escape(rest)}</p>'
-        return f'<p class="footnote">{html.escape(t)}</p>'
+            return f'<p class="footnote"><sup>{html.escape(num)}</sup> {html.escape(rest, quote=False)}</p>'
+        return f'<p class="footnote">{html.escape(t, quote=False)}</p>'
 
     def flush_para():
         nonlocal cur_para
