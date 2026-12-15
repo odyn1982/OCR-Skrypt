@@ -1,29 +1,23 @@
-PELNY PAKIET OCR POD WINDOWS v9 (POPRAWIONE TABELE EPUB + CZYSTE OKIENKO PRZYPISU)
-==================================================================================
+PELNY PAKIET OCR POD WINDOWS v10 (HEURYSTYKA CALIBRE + PELNA RAMKA PRZYPISU + ROWNE MYSLNIKI)
+=============================================================================================
 
-CO ZOSTALO POPRAWIONE W v9:
-1. Tabele w EPUB (Calibre / Kindle / Apple Books):
-   - Wlaczony staly uklad `table-layout: fixed; width: 100%; max-width: 100%` z automatycznym
-     zawijaniem slow i usunietym sztywnym `min-width: 15.6em` w EPUB — tabela miesci sie
-     w 100% szerokosci jednej strony i juz NIE przelewa sie poziomo na kolejna strone.
-   - Podzial skosny w komorce naglowka (`Styl / Charakterystyka`) nadal pozostaje czysty
-     bez nachodzenia tekstu na przekatna.
-2. Czyste okienko przypisu (popup w Calibre / Kindle):
-   - Tresc przypisu znajduje sie w `<aside class="footnote-body" id="fn-1">...</aside>`
-     wewnatrz `<ol class="footnotes"><li value="16">...</li></ol>`.
-   - W wyskakujacym okienku przypisu wyswietla sie TYLKO czysty tekst przypisu (bez powtorzonej
-     liczby 16 — numer jest juz na pasku tytulowym okienka — i bez strzalki powrotu).
-   - Na samej stronie "Przypisy" na koncu ksiazki oraz w HTML/PDF przypisy sa nadal
-     czytelnie ponumerowane (16. Tekst ↩) z klikalnym powrotem do tekstu.
-3. Usuniety podwojny znacznik `<a>` w odnosnikach przypisow (pelna idempotentnosc przy ponownym
-   przetwarzaniu przez POPRAW_SLOWNIKIEM.bat).
-
-ZAWARTOSC PACZKI:
-- START_OCR_AUTO.bat          : glowny starter z auto-detekcja sprzetu (Ryzen/RTX)
-- START_OCR_RYZEN1700.bat     : starter CPU pod Ryzen 7 1700 + GTX 1050 Ti
-- START_OCR_RTX3060Ti.bat     : starter GPU pod RTX 3060 Ti 8 GB (VL / TURBO)
-- POPRAW_SLOWNIKIEM.bat       : szybka korekta slownikowa + wybor przypisow na istniejacym .md
-- POBIERZ_SLOWNIKI.bat        : pobranie pelnych slownikow odmian (SJP odm.txt + pl_PL)
-- AKTUALIZUJ_OCR.bat          : aktualizacja PaddleOCR / PaddlePaddle
-- ocr_silnik.py               : wspolny silnik OCR v9
-- slownik_pl/wlasny_slownik.txt : dolaczony slownik dziedzinowy ksiazki
+CO NOWEGO W v10:
+1. Pelna szerokosc okienka przypisu (Calibre / Kindle):
+   - Przypisy nie siedza juz w liscie <ol> (ktora dawala 1.8em pustego marginesu z lewej
+     i wciagala do okienka strzalke powrotu ↩).
+   - Kazdy przypis ma strukture <div class="fn-entry"><span class="fn-num">16.</span>
+     <aside class="footnote-body" id="fn-1">...</aside> <a class="fn-back">↩</a></div>:
+     w okienku popup widac TYLKO wyjustowany tekst na pelna szerokosc ramki, bez liczby 16 i bez ↩,
+     a na stronie "Przypisy" na koncu ksiazki nadal jest numer 16. i klikalny powrot ↩.
+2. Rowne odstepy po myslnikach w wyliczeniach (koniec "zludzenia podwojnej spacji"):
+   - Wyliczenia "– tekst" dostaja staly odstep (<span class="dash-mark">–</span>) z wiszacym
+     wcieciem, dzieki czemu obustronne justowanie NIE rozciaga spacji po myslniku.
+3. Przetwarzanie heurystyczne (jak w Calibre) wlaczone domyslnie:
+   - usuwanie wielokrotnych spacji i tabulatorow (np. "(kierowanie  na podwladnych)"),
+   - czyszczenie spacji przy interpunkcji (brak spacji przed ,.;:!?)], spacja po ,;:)),
+   - polskie cudzyslowy drukarskie „...” oraz naprawa urwanych cudzyslowow otwierajacych,
+   - naprawa blednych dywizow w zdaniu (np. "natomiast-jest" -> "natomiast jest") i pauz " - " -> " – ",
+   - laczenie akapitow przerwanych na granicy stron (Unwrap lines),
+   - likwidacja polskich "sierotek" (twarda spacja po w, z, i, a, o, u na koncu wiersza),
+   - korekta kontekstowa (", ze już" -> ", że już", "tepiej"/"tępiej pracujących" -> "lepiej").
+   (Mozesz je wylaczyc flaga --no-heuristics przy recznym wywolaniu ocr_silnik.py.)

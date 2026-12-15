@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v9 (poprawione tabele EPUB bez przelewania na 2 strony + czyste okienko przypisu bez duplikatu numeru + slowniki):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v10 (przetwarzanie heurystyczne jak w Calibre + pelna szerokosc okienka przypisu + rowne myslniki + slowniki):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -296,6 +296,41 @@ def sanitize_xhtml_fragment(fragment: str) -> str:
     return s
 
 
+def apply_polish_html_typography(xhtml_fragment: str) -> str:
+    """
+    Polska mikrotypografia dla HTML/EPUB:
+      1) Akapity wypunktowane polpauza/pauza (<p>– tekst</p>) zamienia na
+         <p class="dash-item"><span class="dash-mark">–</span>tekst</p>,
+         dzieki czemu justowanie nie rozciaga sztucznie spacji po myslniku.
+      2) Wiaze polskie jednoliterowe spojniki (w, z, i, a, o, u, W, Z, I, A, O, U)
+         twarda spacja &#160; z nastepnym slowem (likwidacja "sierotek" na koncu wiersza).
+    """
+    s = re.sub(
+        r"<p>([–—•])[\s\u00a0]+",
+        r'<p class="dash-item"><span class="dash-mark">\1</span>',
+        xhtml_fragment,
+    )
+    tokens = re.split(r"(<[^>]+>)", s)
+    orphan_re = re.compile(r'(?<![A-Za-z\u00C0-\u024F0-9])([wziaouWZIAOU]) (?=[A-Za-z\u00C0-\u024F0-9„"(])')
+    out = []
+    in_code = False
+    for tok in tokens:
+        if not tok:
+            continue
+        if tok.startswith("<"):
+            low_t = tok.lower()
+            if low_t.startswith(("<code", "<pre", "<svg")):
+                in_code = True
+            elif low_t.startswith(("</code", "</pre", "</svg")):
+                in_code = False
+            out.append(tok)
+        elif in_code:
+            out.append(tok)
+        else:
+            out.append(orphan_re.sub(r"\1&#160;", tok))
+    return "".join(out)
+
+
 def md_to_html_body(md_text: str) -> str:
     import markdown
     raw = markdown.markdown(
@@ -303,7 +338,7 @@ def md_to_html_body(md_text: str) -> str:
         extensions=["tables", "fenced_code", "sane_lists"],
         output_format="xhtml",
     )
-    return sanitize_xhtml_fragment(raw)
+    return apply_polish_html_typography(sanitize_xhtml_fragment(raw))
 
 
 def save_printable_html(md_text: str, dst_html: Path, title: str) -> None:
@@ -375,16 +410,45 @@ def save_printable_html(md_text: str, dst_html: Path, title: str) -> None:
     color: #222;
   }}
   p.footnote sup {{ font-size: 0.78em; line-height: 0; vertical-align: super; }}
-  ol.footnotes {{
+  p.dash-item {{
+    margin: 0 0 0.38em 0;
+    padding-left: 1.35em;
+    text-indent: -0.95em;
+    text-align: justify;
+  }}
+  span.dash-mark {{
+    display: inline-block;
+    width: 0.95em;
+    text-indent: 0;
+  }}
+  section.footnotes-sec {{
+    margin: 0.35em 0 0.6em 0;
+    padding: 0;
+  }}
+  div.fn-entry {{
     font-size: 8.6pt;
     line-height: 1.4;
-    margin: 0.35em 0 0.6em 0;
-    padding-left: 1.8em;
+    margin: 0.3em 0;
+    padding-left: 1.7em;
+    text-indent: -1.7em;
+    text-align: justify;
     color: #222;
   }}
-  ol.footnotes li {{ margin: 0.28em 0; text-indent: 0; }}
-  ol.footnotes li.fn-unnumbered {{ list-style-type: none; }}
-  aside.footnote-body {{ display: inline; margin: 0; padding: 0; text-indent: 0; }}
+  div.fn-entry.fn-unnumbered {{ padding-left: 0; text-indent: 0; }}
+  span.fn-num {{
+    display: inline-block;
+    min-width: 1.5em;
+    padding-right: 0.2em;
+    text-indent: 0;
+    font-weight: normal;
+  }}
+  aside.footnote-body {{
+    display: inline;
+    margin: 0;
+    padding: 0;
+    text-indent: 0;
+    text-align: justify;
+  }}
   p.footnote:target, aside.footnote-body:target {{ background-color: #fff6cc; padding: 1px 3px; border-radius: 3px; }}
   a.fn-ref {{ text-decoration: none; color: #0b5394; font-weight: normal; }}
   a.fn-ref:hover {{ text-decoration: underline; }}
@@ -459,9 +523,11 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
     modified_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     css = (
-        "body { font-family: Georgia, serif; line-height: 1.5; text-align: justify; margin: 0.9em; }\n"
+        "body { font-family: Georgia, serif; line-height: 1.5; text-align: justify; margin: 0.55em 0.65em; }\n"
         "h1, h2, h3 { text-align: left; break-after: avoid; page-break-after: avoid; }\n"
-        "p { margin: 0 0 0.6em 0; text-indent: 1.3em; }\n"
+        "p { margin: 0 0 0.58em 0; text-indent: 1.3em; }\n"
+        "p.dash-item { margin: 0 0 0.36em 0; padding-left: 1.35em; text-indent: -0.95em; text-align: justify; }\n"
+        "span.dash-mark { display: inline-block; width: 0.95em; text-indent: 0; }\n"
         "table { border-collapse: collapse; width: 100%; max-width: 100%; table-layout: fixed; margin: 0.8em 0; font-size: 0.72em; line-height: 1.28; text-align: left; word-wrap: break-word; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }\n"
         "tr { break-inside: avoid; page-break-inside: avoid; }\n"
         "th, td { border: 1px solid #333; padding: 3px 4px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }\n"
@@ -475,10 +541,11 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
         "th.diag-bl-tr .diag-bottom { text-align: right; }\n"
         "th.diag-multiline .diag-top { margin-bottom: 2.8em; }\n"
         "hr.footnote-sep { border: none; border-top: 1px solid #555; width: 32%; margin: 1em 0 0.4em 0; }\n"
-        "ol.footnotes { font-size: 0.82em; line-height: 1.4; margin: 0.4em 0 0.6em 0; padding-left: 1.8em; color: #222; }\n"
-        "ol.footnotes li { margin: 0.3em 0; text-indent: 0; }\n"
-        "ol.footnotes li.fn-unnumbered { list-style-type: none; }\n"
-        "aside.footnote-body { display: inline; margin: 0; padding: 0; text-indent: 0; }\n"
+        "section.footnotes-sec { margin: 0.35em 0 0.6em 0; padding: 0; }\n"
+        "div.fn-entry { font-size: 0.84em; line-height: 1.42; margin: 0.32em 0; padding-left: 1.65em; text-indent: -1.65em; text-align: justify; color: #222; }\n"
+        "div.fn-entry.fn-unnumbered { padding-left: 0; text-indent: 0; }\n"
+        "span.fn-num { display: inline-block; min-width: 1.45em; padding-right: 0.2em; text-indent: 0; }\n"
+        "aside.footnote-body { display: inline; margin: 0; padding: 0; text-indent: 0; text-align: justify; }\n"
         "p.footnote { font-size: 0.80em; line-height: 1.38; margin: 0.25em 0; text-indent: 0; color: #222; }\n"
         "a.fn-ref { text-decoration: none; color: #0b5394; }\n"
         "a.fn-ref sup { font-size: 0.74em; line-height: 0; vertical-align: super; }\n"
@@ -639,6 +706,18 @@ def _parse_footnote_block(fn_block_md: str) -> list[tuple[str, str]]:
     format v6-v8 (<p class="footnote"><sup>16</sup> ...</p>) oraz surowe akapity '16 ...'.
     """
     notes: list[tuple[str, str]] = []
+    # 0a) Format v10: <div class="fn-entry"...><span class="fn-num">16.</span> <aside class="footnote-body"...>TEKST</aside>...</div>
+    div_matches = re.findall(
+        r'<div\s+class="fn-entry[^"]*"[^>]*>(?:\s*<span\s+class="fn-num">(\d{1,3})\.?</span>)?\s*<aside\s+class="footnote-body"[^>]*>(.*?)</aside>.*?</div>',
+        fn_block_md,
+        flags=re.DOTALL,
+    )
+    if div_matches:
+        for num, body in div_matches:
+            notes.append((num.strip(), body.strip()))
+        return notes
+
+    # 0b) Format v9: <li value="16"><aside class="footnote-body"...>TEKST</aside>...</li>
     li_matches = re.findall(
         r'<li(?:\s+value="(\d{1,3})")?[^>]*>\s*<aside\s+class="footnote-body"[^>]*>(.*?)</aside>.*?</li>',
         fn_block_md,
@@ -812,27 +891,211 @@ def process_document_footnotes(page_mds: list[str], footnotes_mode: str = "botto
                 if linked:
                     matched_refs += 1
 
-            li_attr = f' value="{html.escape(fn_num)}"' if fn_num.isdigit() else ' class="fn-unnumbered"'
             back_link = (
                 f' <a class="fn-back" href="#fnref-{uid}" title="Powrót do tekstu">&#8617;</a>'
                 if linked
                 else ""
             )
-            li_html = f'  <li{li_attr}><aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</li>'
-            rendered_items.append(li_html)
+            if fn_num:
+                entry_html = (
+                    f'  <div class="fn-entry"><span class="fn-num">{html.escape(fn_num)}.</span> '
+                    f'<aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</div>'
+                )
+            else:
+                entry_html = (
+                    f'  <div class="fn-entry fn-unnumbered">'
+                    f'<aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</div>'
+                )
+            rendered_items.append(entry_html)
 
         if footnotes_mode == "end":
             out_pages.append(body_part)
             collected_endnotes.extend(rendered_items)
         else:
-            fn_ol = '<ol class="footnotes">\n' + "\n".join(rendered_items) + "\n</ol>"
-            out_pages.append(body_part + '\n\n<hr class="footnote-sep"/>\n\n' + fn_ol)
+            fn_sec = '<section class="footnotes-sec">\n' + "\n".join(rendered_items) + "\n</section>"
+            out_pages.append(body_part + '\n\n<hr class="footnote-sep"/>\n\n' + fn_sec)
 
     full_md = "\n\n".join(p for p in out_pages if p.strip())
     if footnotes_mode == "end" and collected_endnotes:
-        end_ol = '<ol class="footnotes">\n' + "\n".join(collected_endnotes) + "\n</ol>"
-        full_md += "\n\n## Przypisy\n\n" + end_ol
+        end_sec = '<section class="footnotes-sec">\n' + "\n".join(collected_endnotes) + "\n</section>"
+        full_md += "\n\n## Przypisy\n\n" + end_sec
     return full_md + "\n", matched_refs
+
+
+
+
+# ==============================================================================
+# 2C. PRZETWARZANIE HEURYSTYCZNE (JAK W CALIBRE — CZYSZCZENIE TEKSTU I TYPOGRAFIA)
+# ==============================================================================
+
+_ZE_CLAUSE_NEXT_WORDS = (
+    "już", "nie", "jest", "są", "był", "była", "było", "były", "będzie", "będą",
+    "można", "może", "mogą", "należy", "trzeba", "warto", "w", "na", "do", "o",
+    "od", "po", "przy", "przez", "dla", "ani", "to", "ten", "ta", "te", "tu",
+    "tam", "właśnie", "również", "także", "nawet", "często", "zawsze", "nigdy",
+    "każdy", "każda", "każde", "jeśli", "jeżeli", "gdy", "ponieważ", "jednak",
+    "natomiast", "wówczas", "wtedy", "dopiero", "im", "co", "kto", "jak", "gdzie",
+    "kiedy", "dlaczego", "tylko", "zarówno", "wszystkie", "wszyscy", "wielu",
+    "wiele", "żaden", "żadna", "żadne", "zbyt", "bardzo", "bardziej", "najbardziej",
+    "ich", "jego", "jej", "oni", "one", "my", "wy", "on", "ona", "ono",
+)
+
+_RE_COMMA_ZE = re.compile(
+    r"(,\s+)ze(\s+(?:" + "|".join(_ZE_CLAUSE_NEXT_WORDS) + r")\b)",
+    flags=re.IGNORECASE,
+)
+
+_OCR_DISAMBIG_EXACT = {
+    "tepiej": "lepiej",
+    "Tepiej": "Lepiej",
+}
+
+_RE_TEPIEJ_CTX = re.compile(r"\b([Ww]\s+)tępiej(\s+pracując)", flags=0)
+
+
+def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, int]:
+    """
+    Przetwarzanie heurystyczne jednego fragmentu tekstu (poza znacznikami HTML/SVG):
+      1) Usuwa podwojne/wielokrotne spacje i tabulatory.
+      2) Naprawia spacje przy interpunkcji (brak spacji przed ,.;:!?)], spacja po ,;:)).
+      3) Naprawia bledne dywizy w srodku zdania (np. natomiast-jest -> natomiast jest)
+         oraz zamienia wtracone " - " na polpauze " – ".
+      4) Zamienia proste pary cudzyslowow na polskie „...” oraz domyka urwane otwarcia typu
+         (niepewnego marketingu") -> („niepewnego marketingu”).
+      5) Stosuje bezpieczna korekte kontekstowa (", ze już" -> ", że już", "tepiej" -> "lepiej").
+    """
+    orig = text
+    changes = 0
+
+    s = re.sub(r"[ \t]{2,}", " ", text)
+    s = re.sub(r"[ \t]+\n", "\n", s)
+
+    s = re.sub(r"[ \t]+([,;:\!\?\)\]\»”])", r"\1", s)
+    s = re.sub(r"[ \t]+\.(?!\.\.)", ".", s)
+    s = re.sub(r"([\(\[„«])[ \t]+", r"\1", s)
+    s = re.sub(r"([,;\)])([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż„])", r"\1 \2", s)
+
+    s = re.sub(r"(?<=[^\s|]) - (?=[^\s|])", " – ", s)
+    s = re.sub(r"(?m)^- (?=\S)", "– ", s)
+
+    def _fix_stray_hyphen(m: re.Match) -> str:
+        w1, w2 = m.group(1), m.group(2)
+        if w2.lower() in {
+            "jest", "są", "był", "była", "było", "były", "nie", "się", "już",
+            "też", "więc", "oraz", "lub", "albo", "ale", "lecz", "że", "iż",
+            "gdy", "jak", "jako", "przez", "przed", "przy", "nad", "pod", "dla",
+            "bez", "od", "do", "po", "za", "ze", "na", "we",
+        }:
+            return f"{w1} {w2}"
+        if is_valid_word_fn is not None and w1[0].islower() and w2[0].islower():
+            joined = w1 + w2
+            if is_valid_word_fn(joined) and not (is_valid_word_fn(w1) and is_valid_word_fn(w2)):
+                return joined
+        return m.group(0)
+
+    s = re.sub(r"\b([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})\b", _fix_stray_hyphen, s)
+
+    s = re.sub(r'"([^"\n]{1,140}?)"', r"„\1”", s)
+    s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"\n\(\)]{1,80}?)"\)', r'(„\1”)', s)
+    s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)', "”", s)
+
+    s = _RE_COMMA_ZE.sub(lambda m: f"{m.group(1)}że{m.group(2)}", s)
+    for bad, good in _OCR_DISAMBIG_EXACT.items():
+        s = re.sub(rf"\b{re.escape(bad)}\b", good, s)
+    s = _RE_TEPIEJ_CTX.sub(r"\1lepiej\2", s)
+
+    if s != orig:
+        changes = 1
+    return s, changes
+
+
+def heuristic_cleanup_markdown(md_text: str, is_valid_word_fn=None) -> tuple[str, int]:
+    """
+    Przepuszcza dokument Markdown/XHTML przez przetwarzanie heurystyczne (jak w Calibre),
+    pomijajac wszystkie znaczniki HTML/SVG oraz wiersze separatorow tabel Markdown.
+    """
+    lines = md_text.splitlines(keepends=True)
+    out_lines: list[str] = []
+    changed_blocks = 0
+
+    for line in lines:
+        if re.match(r"^\s*\|[\s:\-|]+\|\s*$", line):
+            out_lines.append(line)
+            continue
+
+        parts = re.split(r"(<[^>]+>)", line)
+        new_parts = []
+        line_changed = False
+        for idx_p, part in enumerate(parts):
+            if not part or part.startswith("<"):
+                new_parts.append(part)
+            elif idx_p == 0 and part.strip() == "" and len(parts) > 1 and parts[1].startswith("<"):
+                new_parts.append(part)
+            else:
+                cleaned, ch = _heuristic_clean_text_chunk(part, is_valid_word_fn=is_valid_word_fn)
+                if ch:
+                    line_changed = True
+                new_parts.append(cleaned)
+        if line_changed:
+            changed_blocks += 1
+        out_lines.append("".join(new_parts))
+
+    result = "".join(out_lines)
+    result = re.sub(r"\n{3,}", "\n\n", result)
+    return result, changed_blocks
+
+
+def unwrap_cross_page_paragraphs(pages: list[str]) -> list[str]:
+    """
+    Laczy akapity sztucznie przerwane granica strony (odpowiednik Calibre 'Unwrap lines'):
+    jesli poprzednia strona konczy sie zwyklym tekstem bez znaku konca zdania (.!?:),
+    a nastepna strona zaczyna sie od malej litery (nie od naglowka, tabeli ani myslnika),
+    skleja oba fragmenty w jeden ciagly akapit (laczac tez wyrazy przeniesione myslnikiem).
+    """
+    if len(pages) < 2:
+        return pages
+
+    merged: list[str] = [pages[0].strip()]
+    for nxt_raw in pages[1:]:
+        nxt = nxt_raw.strip()
+        if not nxt:
+            continue
+        prev = merged[-1]
+        if not prev:
+            merged[-1] = nxt
+            continue
+
+        prev_blocks = [b for b in re.split(r"\n\s*\n", prev) if b.strip()]
+        nxt_blocks = [b for b in re.split(r"\n\s*\n", nxt) if b.strip()]
+        if not prev_blocks or not nxt_blocks:
+            merged.append(nxt)
+            continue
+
+        last_b = prev_blocks[-1].strip()
+        first_b = nxt_blocks[0].strip()
+
+        prev_is_plain = (
+            not last_b.startswith(("#", "|", "<", "**Tabela", "**Rys."))
+            and not last_b.endswith((">", ".", "!", "?", ":", ";"))
+            and "footnote-sep" not in prev
+        )
+        nxt_is_cont = (
+            not first_b.startswith(("#", "|", "<", "–", "—", "-", "•", "**Tabela", "**Rys."))
+            and bool(re.match(r"^[a-ząćęłńóśźż]", first_b))
+        )
+
+        if prev_is_plain and nxt_is_cont:
+            if last_b.endswith("-") and len(last_b) >= 2 and last_b[-2].isalpha():
+                joined_para = last_b[:-1] + first_b
+            else:
+                joined_para = last_b + " " + first_b
+            prev_blocks[-1] = joined_para
+            combined = prev_blocks + nxt_blocks[1:]
+            merged[-1] = "\n\n".join(combined)
+        else:
+            merged.append(nxt)
+
+    return merged
 
 
 # ==============================================================================
@@ -1913,6 +2176,12 @@ class PolishOCRCorrector:
             self.fixes_count += 1
             return res
 
+        if word in _OCR_DISAMBIG_EXACT:
+            res = _OCR_DISAMBIG_EXACT[word]
+            self._word_cache[word] = res
+            self.fixes_count += 1
+            return res
+
         is_cap = word[0].isupper() and not word.isupper()
         best = self._find_best_candidate(norm_low, is_capitalized=is_cap)
         if best is not None:
@@ -2110,6 +2379,7 @@ def run_ocr_job(
     author: str = "Witold Kieżun",
     use_dict: bool = True,
     footnotes_mode: str = "bottom",
+    use_heuristics: bool = True,
 ) -> None:
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
@@ -2291,7 +2561,14 @@ def run_ocr_job(
         for p in page_md_files
         if p.exists() and p.stat().st_size > 0
     ]
+    if use_heuristics and len(all_pages) > 1:
+        all_pages = unwrap_cross_page_paragraphs(all_pages)
     full_md, n_fn_linked = process_document_footnotes(all_pages, footnotes_mode=footnotes_mode)
+    if use_heuristics:
+        lookup_fn = corrector.is_valid_any_case if corrector is not None else None
+        full_md, n_heur = heuristic_cleanup_markdown(full_md, is_valid_word_fn=lookup_fn)
+        if n_heur:
+            print(f"[HEURYSTYKA] Wyczyszczono {n_heur} bloków tekstu (spacje, interpunkcja, cudzysłowy, dywizy)")
     if n_fn_linked:
         mode_desc = "na końcu pliku (klikalne łącza)" if footnotes_mode == "end" else "na dole strony (klikalne łącza)"
         print(f"[PRZYPISY] Połączono {n_fn_linked} odnośników w indeksie górnym -> tryb: {mode_desc}")
@@ -2318,6 +2595,7 @@ def _strip_existing_fn_links(md_text: str) -> str:
 def run_fix_existing_file(
     input_md: Path,
     footnotes_mode: str = "bottom",
+    use_heuristics: bool = True,
     title: str = "Sprawne zarządzanie organizacją",
     author: str = "Witold Kieżun",
 ) -> None:
@@ -2328,11 +2606,14 @@ def run_fix_existing_file(
         return
     raw_text = _strip_existing_fn_links(input_md.read_text(encoding="utf-8", errors="replace"))
     t0 = time.time()
-    # Najpierw napraw indeksy gorne przypisow (np. demokratyzacji6. -> demokratyzacji<sup>16</sup>.)
-    # i ustaw przypisy na dole albo na koncu pliku jako klikalne lacza
     fn_text, n_fn = process_document_footnotes([raw_text], footnotes_mode=footnotes_mode)
-    # Nastepnie uruchom polski slownik odmian na czystym tekscie
+    n_heur = 0
+    if use_heuristics:
+        fn_text, n_heur = heuristic_cleanup_markdown(fn_text, is_valid_word_fn=corrector.is_valid_any_case)
     fixed_text, n_fixed = corrector.correct_markdown(fn_text)
+    if use_heuristics:
+        fixed_text, n_heur2 = heuristic_cleanup_markdown(fixed_text, is_valid_word_fn=corrector.is_valid_any_case)
+        n_heur += n_heur2
     suffix = "_popr_koniec" if footnotes_mode == "end" else "_popr"
     out_md = input_md.with_name(f"{input_md.stem}{suffix}.md")
     out_html = out_md.with_suffix(".html")
@@ -2340,7 +2621,7 @@ def run_fix_existing_file(
     out_md.write_text(fixed_text, encoding="utf-8")
     save_printable_html(fixed_text, out_html, title=title)
     save_epub(fixed_text, out_epub, title=title, author=author)
-    print(f"\n[GOTOWE] Poprawiono {n_fixed} słów i {n_fn} odnośników przypisów w {time.time() - t0:.2f}s")
+    print(f"\n[GOTOWE] Poprawiono {n_fixed} słów, {n_fn} przypisów, heurystyka: {n_heur} bloków ({time.time() - t0:.2f}s)")
     print(f"  Słowniki: {corrector.source_name}")
     print(f"  Przypisy: {'klikalne na końcu pliku' if footnotes_mode == 'end' else 'na dole strony'}")
     print(f"  1) Tekst (Markdown): {out_md.name}")
@@ -2360,6 +2641,7 @@ def main() -> None:
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--end", type=int, default=None)
     parser.add_argument("--no-dict", action="store_true", help="Wyłącz automatyczną korektę słownikową")
+    parser.add_argument("--no-heuristics", action="store_true", help="Wyłącz przetwarzanie heurystyczne (jak w Calibre)")
     parser.add_argument("-o", "--output", type=Path, default=None)
     args = parser.parse_args()
 
@@ -2372,7 +2654,11 @@ def main() -> None:
         return
 
     if args.fix_file is not None:
-        run_fix_existing_file(args.fix_file, footnotes_mode=args.footnotes)
+        run_fix_existing_file(
+            args.fix_file,
+            footnotes_mode=args.footnotes,
+            use_heuristics=(not args.no_heuristics),
+        )
         return
 
     if args.run is not None:
@@ -2382,6 +2668,7 @@ def main() -> None:
             args.run, out_md, args.mode, args.threads, args.start, args.end,
             use_dict=(not args.no_dict),
             footnotes_mode=args.footnotes,
+            use_heuristics=(not args.no_heuristics),
         )
         return
 

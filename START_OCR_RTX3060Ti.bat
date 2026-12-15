@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo   OCR KOMPUTER 2: NVIDIA RTX 3060 Ti 8 GB - CUDA 12.6 - v9
+echo   OCR KOMPUTER 2: NVIDIA RTX 3060 Ti 8 GB - CUDA 12.6 - v10
 echo   PaddleOCR-VL MAX JAKOSC + TURBO GPU + polski slownik
 echo ============================================================
 echo.
