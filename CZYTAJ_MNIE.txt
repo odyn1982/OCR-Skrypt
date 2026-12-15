@@ -1,33 +1,29 @@
-PELNY PAKIET OCR POD WINDOWS v8 (PRZYPISY KLIKALNE + INDEKS GORNY + PELNE SLOWNIKI)
-===================================================================================
+PELNY PAKIET OCR POD WINDOWS v9 (POPRAWIONE TABELE EPUB + CZYSTE OKIENKO PRZYPISU)
+==================================================================================
+
+CO ZOSTALO POPRAWIONE W v9:
+1. Tabele w EPUB (Calibre / Kindle / Apple Books):
+   - Wlaczony staly uklad `table-layout: fixed; width: 100%; max-width: 100%` z automatycznym
+     zawijaniem slow i usunietym sztywnym `min-width: 15.6em` w EPUB — tabela miesci sie
+     w 100% szerokosci jednej strony i juz NIE przelewa sie poziomo na kolejna strone.
+   - Podzial skosny w komorce naglowka (`Styl / Charakterystyka`) nadal pozostaje czysty
+     bez nachodzenia tekstu na przekatna.
+2. Czyste okienko przypisu (popup w Calibre / Kindle):
+   - Tresc przypisu znajduje sie w `<aside class="footnote-body" id="fn-1">...</aside>`
+     wewnatrz `<ol class="footnotes"><li value="16">...</li></ol>`.
+   - W wyskakujacym okienku przypisu wyswietla sie TYLKO czysty tekst przypisu (bez powtorzonej
+     liczby 16 — numer jest juz na pasku tytulowym okienka — i bez strzalki powrotu).
+   - Na samej stronie "Przypisy" na koncu ksiazki oraz w HTML/PDF przypisy sa nadal
+     czytelnie ponumerowane (16. Tekst ↩) z klikalnym powrotem do tekstu.
+3. Usuniety podwojny znacznik `<a>` w odnosnikach przypisow (pelna idempotentnosc przy ponownym
+   przetwarzaniu przez POPRAW_SLOWNIKIEM.bat).
 
 ZAWARTOSC PACZKI:
-1. START_OCR_AUTO.bat          - Glowny starter z auto-detekcja sprzetu (Ryzen/RTX) + wybor przypisow.
-2. START_OCR_RYZEN1700.bat     - Bezposredni starter CPU dla Ryzen 7 1700 + GTX 1050 Ti.
-3. START_OCR_RTX3060Ti.bat     - Bezposredni starter GPU dla RTX 3060 Ti 8 GB (VL / TURBO).
-4. POPRAW_SLOWNIKIEM.bat       - Korekta slownikowa + wybor ukladu przypisow na istniejacym .md.
-5. POBIERZ_SLOWNIKI.bat        - Jednorazowe pobranie PELNYCH polskich slownikow z odmianami
-                                 do folderu slownik_pl/:
-                                   * SJP.pl odm.txt (~3.5 mln odmienionych form slow polskich)
-                                   * LibreOffice Hunspell pl_PL.dic + pl_PL.aff
-6. AKTUALIZUJ_OCR.bat          - Aktualizacja PaddleOCR / PaddlePaddle z PyPI lub GitHuba.
-7. ocr_silnik.py               - Wspolny silnik OCR (v8):
-                                 * wykrywa odnosniki przypisow w tekscie (w tym zgubiona jedynke,
-                                   np. "demokratyzacji6." -> "demokratyzacji^16.") i formatuje je
-                                   jako indeks gorny <sup>,
-                                 * dwa tryby przypisow do wyboru w menu:
-                                     [1] na dole strony (jak w ksiazce, z klikalnym powrotem)
-                                     [2] na koncu pliku w sekcji "Przypisy" jako klikalne lacza
-                                         dwukierunkowe (dziala w HTML i miedzy plikami w EPUB!),
-                                 * laczy wszystkie dostepne slowniki z folderu slownik_pl/
-                                   (wlasny_slownik.txt + SJP odm.txt + LibreOffice pl_PL).
-8. slownik_pl/wlasny_slownik.txt - Dolaczony slownik terminologii ksiazki i nazwisk (mozesz dopisywac
-                                   wlasne slowa, po jednym w wierszu).
-9. requirements_cpu.txt / requirements_gpu.txt - Listy pakietow Pythona.
-
-JAK NAJSZYBCIEJ ZACZAC:
-1. Rozpakuj cala paczke do folderu roboczego (nadpisujac stare pliki).
-2. Kliknij POBIERZ_SLOWNIKI.bat — w ~10 sekund pobierze do slownik_pl/ pelny slownik odmian
-   SJP.pl (odm.txt) oraz LibreOffice pl_PL (od tej pory dzialaja calkowicie offline).
-3. Przeciagnij istniejacy plik test_ryzen_str_154.md na POPRAW_SLOWNIKIEM.bat
-   (albo uruchom START_OCR_AUTO.bat / START_OCR_RYZEN1700.bat) i wybierz uklad przypisow [1] lub [2].
+- START_OCR_AUTO.bat          : glowny starter z auto-detekcja sprzetu (Ryzen/RTX)
+- START_OCR_RYZEN1700.bat     : starter CPU pod Ryzen 7 1700 + GTX 1050 Ti
+- START_OCR_RTX3060Ti.bat     : starter GPU pod RTX 3060 Ti 8 GB (VL / TURBO)
+- POPRAW_SLOWNIKIEM.bat       : szybka korekta slownikowa + wybor przypisow na istniejacym .md
+- POBIERZ_SLOWNIKI.bat        : pobranie pelnych slownikow odmian (SJP odm.txt + pl_PL)
+- AKTUALIZUJ_OCR.bat          : aktualizacja PaddleOCR / PaddlePaddle
+- ocr_silnik.py               : wspolny silnik OCR v9
+- slownik_pl/wlasny_slownik.txt : dolaczony slownik dziedzinowy ksiazki

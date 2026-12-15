@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v8 (indeks gorny przypisow + opcja klikalnych przypisow na koncu + pelne slowniki SJP/pl_PL + tabele + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v9 (poprawione tabele EPUB bez przelewania na 2 strony + czyste okienko przypisu bez duplikatu numeru + slowniki):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -375,7 +375,17 @@ def save_printable_html(md_text: str, dst_html: Path, title: str) -> None:
     color: #222;
   }}
   p.footnote sup {{ font-size: 0.78em; line-height: 0; vertical-align: super; }}
-  p.footnote:target {{ background-color: #fff6cc; padding: 2px 4px; border-radius: 3px; }}
+  ol.footnotes {{
+    font-size: 8.6pt;
+    line-height: 1.4;
+    margin: 0.35em 0 0.6em 0;
+    padding-left: 1.8em;
+    color: #222;
+  }}
+  ol.footnotes li {{ margin: 0.28em 0; text-indent: 0; }}
+  ol.footnotes li.fn-unnumbered {{ list-style-type: none; }}
+  aside.footnote-body {{ display: inline; margin: 0; padding: 0; text-indent: 0; }}
+  p.footnote:target, aside.footnote-body:target {{ background-color: #fff6cc; padding: 1px 3px; border-radius: 3px; }}
   a.fn-ref {{ text-decoration: none; color: #0b5394; font-weight: normal; }}
   a.fn-ref:hover {{ text-decoration: underline; }}
   a.fn-ref sup {{ font-size: 0.74em; line-height: 0; vertical-align: super; padding-left: 1px; }}
@@ -449,23 +459,27 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
     modified_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     css = (
-        "body { font-family: Georgia, serif; line-height: 1.5; text-align: justify; margin: 1em; }\n"
-        "h1, h2, h3 { text-align: left; }\n"
+        "body { font-family: Georgia, serif; line-height: 1.5; text-align: justify; margin: 0.9em; }\n"
+        "h1, h2, h3 { text-align: left; break-after: avoid; page-break-after: avoid; }\n"
         "p { margin: 0 0 0.6em 0; text-indent: 1.3em; }\n"
-        "table { border-collapse: collapse; width: 100%; margin: 0.8em 0; font-size: 0.9em; text-align: left; }\n"
-        "th, td { border: 1px solid #333; padding: 4px 6px; vertical-align: top; }\n"
+        "table { border-collapse: collapse; width: 100%; max-width: 100%; table-layout: fixed; margin: 0.8em 0; font-size: 0.72em; line-height: 1.28; text-align: left; word-wrap: break-word; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }\n"
+        "tr { break-inside: avoid; page-break-inside: avoid; }\n"
+        "th, td { border: 1px solid #333; padding: 3px 4px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }\n"
         "th { background-color: #f0f0f0; font-weight: bold; }\n"
-        "th.diag-cell { position: relative; padding: 5px 7px; min-width: 10.5em; font-size: 0.82em; line-height: 1.15; vertical-align: middle; overflow: hidden; }\n"
+        "th.diag-cell { position: relative; padding: 3px 4px; width: 27%; min-width: 0; font-size: 0.78em; line-height: 1.15; vertical-align: middle; overflow: hidden; }\n"
         "th.diag-cell .diag-svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }\n"
-        "th.diag-cell .diag-top, th.diag-cell .diag-bottom { position: relative; z-index: 1; margin: 0; padding: 0; text-indent: 0; white-space: nowrap; }\n"
-        "th.diag-tl-br .diag-top { text-align: right; margin-bottom: 1.85em; }\n"
+        "th.diag-cell .diag-top, th.diag-cell .diag-bottom { position: relative; z-index: 1; margin: 0; padding: 0; text-indent: 0; hyphens: none; white-space: normal; }\n"
+        "th.diag-tl-br .diag-top { text-align: right; margin-bottom: 2.5em; }\n"
         "th.diag-tl-br .diag-bottom { text-align: left; }\n"
-        "th.diag-bl-tr .diag-top { text-align: left; margin-bottom: 1.85em; }\n"
+        "th.diag-bl-tr .diag-top { text-align: left; margin-bottom: 2.5em; }\n"
         "th.diag-bl-tr .diag-bottom { text-align: right; }\n"
-        "th.diag-multiline .diag-top { margin-bottom: 2.3em; }\n"
+        "th.diag-multiline .diag-top { margin-bottom: 2.8em; }\n"
         "hr.footnote-sep { border: none; border-top: 1px solid #555; width: 32%; margin: 1em 0 0.4em 0; }\n"
-        "p.footnote { font-size: 0.80em; line-height: 1.38; margin: 0.25em 0; text-indent: 1.2em; color: #222; }\n"
-        "p.footnote sup { font-size: 0.75em; line-height: 0; vertical-align: super; }\n"
+        "ol.footnotes { font-size: 0.82em; line-height: 1.4; margin: 0.4em 0 0.6em 0; padding-left: 1.8em; color: #222; }\n"
+        "ol.footnotes li { margin: 0.3em 0; text-indent: 0; }\n"
+        "ol.footnotes li.fn-unnumbered { list-style-type: none; }\n"
+        "aside.footnote-body { display: inline; margin: 0; padding: 0; text-indent: 0; }\n"
+        "p.footnote { font-size: 0.80em; line-height: 1.38; margin: 0.25em 0; text-indent: 0; color: #222; }\n"
         "a.fn-ref { text-decoration: none; color: #0b5394; }\n"
         "a.fn-ref sup { font-size: 0.74em; line-height: 0; vertical-align: super; }\n"
         "a.fn-back { text-decoration: none; color: #0b5394; margin-left: 0.35em; }\n"
@@ -506,9 +520,11 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
             sec_title = first_line[:90] or f"Część {idx}"
             fname = f"sec_{idx:04d}.xhtml"
             xhtml_doc = build_valid_xhtml_doc(sec_title, sec_md)
-            # Dodaj atrybuty EPUB 3 (noteref / footnote) dla lepszego wsparcia popup w Kindle / Apple Books
+            # Usun szerokie inline min-width w naglowkach skosnych, aby tabele w EPUB nie wylewaly sie na druga strone
+            xhtml_doc = re.sub(r'(<th\s+class="diag-cell[^"]*")\s+style="min-width:[^"]*"', r'\1', xhtml_doc)
+            # Dodaj atrybuty EPUB 3 (noteref / footnote) dla czystego okna popup w Calibre / Kindle / Apple Books
             xhtml_doc = re.sub(r'(<a\s+class="fn-ref")(?![^>]*epub:type)', r'\1 epub:type="noteref"', xhtml_doc)
-            xhtml_doc = re.sub(r'(<p\s+class="footnote")(?![^>]*epub:type)', r'\1 epub:type="footnote"', xhtml_doc)
+            xhtml_doc = re.sub(r'(<(?:aside|p)\s+class="footnote(?:-body)?")(?![^>]*epub:type)', r'\1 epub:type="footnote"', xhtml_doc)
             for aid in re.findall(r'\bid="(fn(?:ref)?-\d+)"', xhtml_doc):
                 anchor_to_file[aid] = fname
             rendered_secs.append((idx, sec_title, fname, xhtml_doc))
@@ -618,16 +634,25 @@ def format_eta(seconds: float) -> str:
 
 def _parse_footnote_block(fn_block_md: str) -> list[tuple[str, str]]:
     """
-    Wyciaga liste przypisow (numer, tresc_html_bez_numeru) z fragmentu ponizej <hr class="footnote-sep"/>.
-    Obsluguje zarowno format <p class="footnote"><sup>16</sup> ...</p>, jak i surowe akapity '16 ...'.
+    Wyciaga liste przypisow (numer, tresc_html_bez_numeru) z fragmentu przypisow.
+    Obsluguje format v9 (<li value="16"><aside class="footnote-body">...</aside>),
+    format v6-v8 (<p class="footnote"><sup>16</sup> ...</p>) oraz surowe akapity '16 ...'.
     """
     notes: list[tuple[str, str]] = []
-    # 1) Sprawdz istniejace znaczniki <p class="footnote"...>
+    li_matches = re.findall(
+        r'<li(?:\s+value="(\d{1,3})")?[^>]*>\s*<aside\s+class="footnote-body"[^>]*>(.*?)</aside>.*?</li>',
+        fn_block_md,
+        flags=re.DOTALL,
+    )
+    if li_matches:
+        for num, body in li_matches:
+            notes.append((num.strip(), body.strip()))
+        return notes
+
     p_matches = re.findall(r'<p\s+class="footnote"[^>]*>(.*?)</p>', fn_block_md, flags=re.DOTALL)
     if p_matches:
         for inner in p_matches:
             inner_clean = re.sub(r'\s*<a\s+class="fn-back"[^>]*>.*?</a>\s*$', "", inner.strip(), flags=re.DOTALL)
-            # Usuwamy ewentualny istniejacy link/sup na poczatku
             m = re.match(r'^(?:<a[^>]*>)?\s*<sup>\s*(\d{1,3})\s*</sup>\s*(?:</a>)?\s*(.+)$', inner_clean, flags=re.DOTALL)
             if m:
                 notes.append((m.group(1), m.group(2).strip()))
@@ -722,38 +747,62 @@ def _inject_callout_in_text(body_md: str, fn_num: str, uid: int) -> tuple[str, b
     return body_md, False
 
 
+def _strip_fn_links_idempotent(md_text: str) -> str:
+    """Usuwa wielokrotne lub istniejace opakowania <a class="fn-ref"> i <a class="fn-back"> (idempotentne)."""
+    s = md_text
+    prev = None
+    while prev != s:
+        prev = s
+        s = re.sub(r'<a\s+class="fn-ref"[^>]*>(.*?)</a>', r'\1', s, flags=re.DOTALL)
+    s = re.sub(r'\s*<a\s+class="fn-back"[^>]*>.*?</a>', '', s, flags=re.DOTALL)
+    return s
+
+
 def process_document_footnotes(page_mds: list[str], footnotes_mode: str = "bottom") -> tuple[str, int]:
     """
-    Przetwarza przypisy we wszystkich stronach dokumentu:
+    Przetwarza przypisy we wszystkich stronach dokumentu (w pelni idempotentnie):
       1) W tresci kazdej strony wykrywa odnosniki przypisow (w tym naprawa zgubionej jedynki
-         np. demokratyzacji6. -> demokratyzacji<sup>16</sup>.) i zamienia je na klikalne lacza.
-      2) Jesli footnotes_mode == 'bottom': przypisy zostaja u dolu strony pod kreska (z klikalnym powrotem ↩).
-      3) Jesli footnotes_mode == 'end': przypisy sa przenoszone ze stron do osobnej sekcji
-         '## Przypisy' na koncu pliku jako klikalne lacza dwukierunkowe (tekst <-> przypis).
-    Zwraca (scalony_markdown, liczba_polaczonych_odnosnikow).
+         np. demokratyzacji6. -> demokratyzacji<sup>16</sup>.) i zamienia je na pojedyncze klikalne lacza.
+      2) Kazdy przypis renderuje jako:
+           <li value="16"><aside class="footnote-body" id="fn-1">CZYSTY TEKST</aside> <a class="fn-back"...>↩</a></li>
+         Dzieki temu:
+           - w okienku popup (Calibre / Kindle / Apple Books) wyswietla sie TYLKO czysty tekst przypisu
+             bez powtorzonej liczby 16 i bez wciecia/strzalki powrotu,
+           - na stronie Przypisy (oraz w HTML/PDF) wyswietla sie pelna numerowana lista '16. Tekst ↩'.
+      3) footnotes_mode == 'bottom': przypisy zostaja u dolu strony pod kreska.
+         footnotes_mode == 'end': przypisy sa zebrane w sekcji '## Przypisy' na koncu pliku.
     """
     sep_re = re.compile(r'<hr\s+class="footnote-sep"\s*/?>', flags=re.IGNORECASE)
+    end_sec_re = re.compile(r'(?m)^##\s+Przypisy\s*$')
     out_pages: list[str] = []
     collected_endnotes: list[str] = []
     uid_counter = 0
     matched_refs = 0
 
-    for page_md in page_mds:
+    for raw_page in page_mds:
+        page_md = _strip_fn_links_idempotent(raw_page)
         if not page_md.strip():
             continue
+
         m_sep = sep_re.search(page_md)
-        if not m_sep:
+        m_end = None if m_sep else end_sec_re.search(page_md)
+        if not m_sep and not m_end:
             out_pages.append(page_md.strip())
             continue
 
-        body_part = page_md[:m_sep.start()].rstrip()
-        fn_part = page_md[m_sep.end():].strip()
+        if m_sep:
+            body_part = page_md[:m_sep.start()].rstrip()
+            fn_part = page_md[m_sep.end():].strip()
+        else:
+            body_part = page_md[:m_end.start()].rstrip()
+            fn_part = page_md[m_end.end():].strip()
+
         notes = _parse_footnote_block(fn_part)
         if not notes:
             out_pages.append(page_md.strip())
             continue
 
-        rendered_notes: list[str] = []
+        rendered_items: list[str] = []
         for fn_num, fn_html in notes:
             uid_counter += 1
             uid = uid_counter
@@ -763,24 +812,26 @@ def process_document_footnotes(page_mds: list[str], footnotes_mode: str = "botto
                 if linked:
                     matched_refs += 1
 
-            num_prefix = f"<sup>{html.escape(fn_num)}</sup> " if fn_num else ""
+            li_attr = f' value="{html.escape(fn_num)}"' if fn_num.isdigit() else ' class="fn-unnumbered"'
             back_link = (
                 f' <a class="fn-back" href="#fnref-{uid}" title="Powrót do tekstu">&#8617;</a>'
                 if linked
                 else ""
             )
-            note_p = f'<p class="footnote" id="fn-{uid}">{num_prefix}{fn_html}{back_link}</p>'
-            rendered_notes.append(note_p)
+            li_html = f'  <li{li_attr}><aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</li>'
+            rendered_items.append(li_html)
 
         if footnotes_mode == "end":
             out_pages.append(body_part)
-            collected_endnotes.extend(rendered_notes)
+            collected_endnotes.extend(rendered_items)
         else:
-            out_pages.append(body_part + '\n\n<hr class="footnote-sep"/>\n\n' + "\n\n".join(rendered_notes))
+            fn_ol = '<ol class="footnotes">\n' + "\n".join(rendered_items) + "\n</ol>"
+            out_pages.append(body_part + '\n\n<hr class="footnote-sep"/>\n\n' + fn_ol)
 
     full_md = "\n\n".join(p for p in out_pages if p.strip())
     if footnotes_mode == "end" and collected_endnotes:
-        full_md += "\n\n## Przypisy\n\n" + "\n\n".join(collected_endnotes)
+        end_ol = '<ol class="footnotes">\n' + "\n".join(collected_endnotes) + "\n</ol>"
+        full_md += "\n\n## Przypisy\n\n" + end_ol
     return full_md + "\n", matched_refs
 
 
@@ -2261,9 +2312,7 @@ def run_ocr_job(
 
 def _strip_existing_fn_links(md_text: str) -> str:
     """Usuwa wczesniejsze linki fn-ref/fn-back przed ponownym przeliczeniem trybu przypisow."""
-    s = re.sub(r'<a\s+class="fn-ref"[^>]*>(<sup>\s*\d{1,3}\s*</sup>)</a>', r'', md_text)
-    s = re.sub(r'\s*<a\s+class="fn-back"[^>]*>.*?</a>', '', s)
-    return s
+    return _strip_fn_links_idempotent(md_text)
 
 
 def run_fix_existing_file(
