@@ -1,23 +1,26 @@
-PELNY PAKIET OCR POD WINDOWS v10 (HEURYSTYKA CALIBRE + PELNA RAMKA PRZYPISU + ROWNE MYSLNIKI)
-=============================================================================================
+PELNY PAKIET OCR POD WINDOWS v11 (300 DPI PRZYPISY I TABELE + RANKING CZESTOSCI SLOWNIKA PL)
+============================================================================================
 
-CO NOWEGO W v10:
-1. Pelna szerokosc okienka przypisu (Calibre / Kindle):
-   - Przypisy nie siedza juz w liscie <ol> (ktora dawala 1.8em pustego marginesu z lewej
-     i wciagala do okienka strzalke powrotu ↩).
-   - Kazdy przypis ma strukture <div class="fn-entry"><span class="fn-num">16.</span>
-     <aside class="footnote-body" id="fn-1">...</aside> <a class="fn-back">↩</a></div>:
-     w okienku popup widac TYLKO wyjustowany tekst na pelna szerokosc ramki, bez liczby 16 i bez ↩,
-     a na stronie "Przypisy" na koncu ksiazki nadal jest numer 16. i klikalny powrot ↩.
-2. Rowne odstepy po myslnikach w wyliczeniach (koniec "zludzenia podwojnej spacji"):
-   - Wyliczenia "– tekst" dostaja staly odstep (<span class="dash-mark">–</span>) z wiszacym
-     wcieciem, dzieki czemu obustronne justowanie NIE rozciaga spacji po myslniku.
-3. Przetwarzanie heurystyczne (jak w Calibre) wlaczone domyslnie:
-   - usuwanie wielokrotnych spacji i tabulatorow (np. "(kierowanie  na podwladnych)"),
-   - czyszczenie spacji przy interpunkcji (brak spacji przed ,.;:!?)], spacja po ,;:)),
-   - polskie cudzyslowy drukarskie „...” oraz naprawa urwanych cudzyslowow otwierajacych,
-   - naprawa blednych dywizow w zdaniu (np. "natomiast-jest" -> "natomiast jest") i pauz " - " -> " – ",
-   - laczenie akapitow przerwanych na granicy stron (Unwrap lines),
-   - likwidacja polskich "sierotek" (twarda spacja po w, z, i, a, o, u na koncu wiersza),
-   - korekta kontekstowa (", ze już" -> ", że już", "tepiej"/"tępiej pracujących" -> "lepiej").
-   (Mozesz je wylaczyc flaga --no-heuristics przy recznym wywolaniu ocr_silnik.py.)
+CO ZOSTALO ULEPSZONE W v11:
+1. Osobny odczyt przypisow (8pt) i tabel w wysokiej rozdzielczosci 300 DPI (scale=4.2):
+   - Drobny druk w przypisach u dolu strony oraz w komorkach tabel jest automatycznie
+     wycinany z renderu 300 DPI i delikatnie wyostrzany (usuwanie 1-2 px kropek kurzu
+     + lekki unsharp mask bez zlewania liter), zanim trafi do PaddleOCR.
+   - Zamiast ~11 px wysokosci litery w przypisie, silnik dostaje ~19 px — wyraznie mniej
+     pomylek ksztaltu l <-> t (np. "lepiej" vs "tepiej") i i <-> l.
+   - Bazowa rozdzielczosc tekstu na CPU wzrosla z 187 DPI (2.6) do ~216 DPI (3.0).
+2. Inteligentny ranking czestosci slow w slowniku polskim (koniec pomylek typu "tepiej" -> "tępiej"):
+   - Korektor nie zatrzymuje sie juz na PIERWSZYM napotkanym poprawnym slowie ze slownika
+     (gdzie rzadkie "tępiej" wygrywalo kosztem 0.65 z "lepiej" o koszcie 0.92).
+   - Zbiera wszystkie pasujace kandydaty w oknie kosztu i wybiera najlepszy na podstawie:
+       * rdzenia najczestszych polskich slow i odmian (T1/T2),
+       * czestosci slow faktycznie wystepujacych w przetwarzanej ksiazce (korpus adaptacyjny).
+   - Dzieki temu "tepiej" -> "lepiej", "przemysl" -> "przemysł", "podslawie" -> "podstawie",
+     "peine" -> "pełne" dzialaja ogolnie na calej ksiazce, nie tylko dla pojedynczych wyjatkow.
+3. Zachowane wszystkie poprawki z v8-v10:
+   - przetwarzanie heurystyczne (jak w Calibre), pelna szerokosc okienka przypisu bez duplikatu
+     numeru, rowne odstepy po myslnikach, klikalne przypisy na dole lub na koncu, tabele EPUB.
+
+WAZNE PRZY PONOWNYM TESTOWANIU STRONY 154:
+- Usun folder "test_ryzen_str_154_robocze", zeby OCR odczytal strone 154 i przypis 16
+  od nowa w 300 DPI!

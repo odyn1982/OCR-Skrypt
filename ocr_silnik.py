@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v10 (przetwarzanie heurystyczne jak w Calibre + pelna szerokosc okienka przypisu + rowne myslniki + slowniki):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v11 (300 DPI dla przypisow i tabel + ranking czestosci slow w slowniku PL + heurystyka Calibre + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -1102,6 +1102,41 @@ def unwrap_cross_page_paragraphs(pages: list[str]) -> list[str]:
 # 3. DETEKCJA I REKONSTRUKCJA TABEL (OpenCV) + SKLADANIE STRONY
 # ==============================================================================
 
+
+def preprocess_for_ocr(img_bgr):
+    """
+    Delikatna poprawa ostrosci skanu przed OCR (bez zlewania cienkich liter l/ł/t/i):
+      - usuwa wylacznie izolowane 1-2 px kropki kurzu (z dala od liter),
+      - lekko podbija kontrast krawedzi (unsharp mask), zeby PP-OCR wyrazniej widzial szeryfy i kreski.
+    """
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    # 1) Delikatne wyostrzenie krawedzi czcionki (szczegolnie pomocne dla malych przypisow 8pt)
+    blur = cv2.GaussianBlur(gray, (0, 0), sigmaX=0.85)
+    sharp = cv2.addWeighted(gray, 1.32, blur, -0.32, 0)
+
+    # 2) Usun jedynie pojedyncze izolowane piksele szumu (area <= 2, bez sasiadow w promieniu 3px)
+    bw = (sharp < 185).astype(np.uint8)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    H, W = gray.shape
+    cleaned = sharp.copy()
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area > 2:
+            continue
+        x = int(stats[i, cv2.CC_STAT_LEFT])
+        y = int(stats[i, cv2.CC_STAT_TOP])
+        w = int(stats[i, cv2.CC_STAT_WIDTH])
+        h = int(stats[i, cv2.CC_STAT_HEIGHT])
+        # Sprawdz czy w otoczeniu +-3 px sa inne ciemne piksele (np. kropka nad i/ż lub koncowka ł)
+        roi = bw[max(0, y - 3):min(H, y + h + 3), max(0, x - 3):min(W, x + w + 3)]
+        if int(roi.sum()) <= area:
+            cleaned[y:y + h, x:x + w] = 255
+
+    return cv2.cvtColor(cleaned, cv2.COLOR_GRAY2BGR)
+
 def detect_tables_with_cells(img_bgr) -> list[dict]:
     """
     Wykrywa tabele z liniami siatki na zeskanowanej stronie ksiazki
@@ -1375,7 +1410,7 @@ def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int
     rules = []
     for i in range(1, n):
         x, y, w, h, _area = st[i]
-        if y >= int(H * 0.70) and y <= int(H * 0.93) and x <= int(W * 0.22) and (W * 0.12 <= w <= W * 0.48) and h <= 8:
+        if y >= int(H * 0.70) and y <= int(H * 0.93) and x <= int(W * 0.22) and (W * 0.12 <= w <= W * 0.48) and h <= 11:
             # Upewnij sie, ze ponizej kreski jest rzeczywiscie tekst przypisu
             below_ink = (bw[min(H, y + h + 3):min(H, y + h + 45), x:min(W, x + int(W * 0.6))]).sum()
             if below_ink > 40:
@@ -1555,12 +1590,12 @@ def format_cell_lines(items: list[tuple[float, float, str]]) -> list[str]:
     """Laczy rozpoznane fragmenty wewnatrz jednej komorki tabeli w czytelne wiersze."""
     if not items:
         return []
-    items_sorted = sorted(items, key=lambda it: (round(it[0] / 12.0), it[1]))
+    items_sorted = sorted(items, key=lambda it: (round(it[0] / 15.0), it[1]))
     raw_lines: list[str] = []
     cur_y = items_sorted[0][0]
     cur_parts = [items_sorted[0][2]]
     for y, _x, t in items_sorted[1:]:
-        if abs(y - cur_y) <= 12.0:
+        if abs(y - cur_y) <= 15.0:
             cur_parts.append(t)
         else:
             raw_lines.append(" ".join(cur_parts))
@@ -1578,17 +1613,21 @@ def format_cell_lines(items: list[tuple[float, float, str]]) -> list[str]:
     return merged
 
 
-def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn) -> str:
+def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn, hi_img_bgr=None, hi_ratio: float = 1.0) -> str:
     """
     Rozpoznaje tekst w kazdej komorce wykrytej tabeli osobno (zero zlewania kolumn i krawedzi).
+    Jesli podano hi_img_bgr (render 300 DPI), wycina komorki w wysokiej rozdzielczosci dla ostrzejszych malych liter.
     Wykrywa rowniez skosny podzial komorki naglowka (np. Styl / Charakterystyka),
     odczytuje osobno oba trojkaty i renderuje go ze skosna linia SVG w HTML i EPUB.
     """
     import cv2
     import numpy as np
 
-    H, W = img_bgr.shape[:2]
-    pad = 14
+    src_img = hi_img_bgr if (hi_img_bgr is not None and hi_ratio > 1.01) else img_bgr
+    ratio = hi_ratio if (hi_img_bgr is not None and hi_ratio > 1.01) else 1.0
+    H, W = src_img.shape[:2]
+    pad = int(round(14 * ratio))
+    margin_in = max(3, int(round(3 * ratio)))
     cell_texts: dict[tuple[int, int], list[str]] = {}
     diag_cells: dict[tuple[int, int], tuple[str, list[str], list[str]]] = {}
 
@@ -1596,21 +1635,22 @@ def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn) -> str:
         g_c = cv2.cvtColor(cr, cv2.COLOR_BGR2GRAY)
         if (g_c < 180).mean() < 0.002:
             return []
-        padded = cv2.copyMakeBorder(cr, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+        clean_cr = preprocess_for_ocr(cr)
+        padded = cv2.copyMakeBorder(clean_cr, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
         res = ocr_predict_fn(padded)
         return format_cell_lines(extract_lines_from_result(res))
 
     for cell in table_info["cells"]:
         x0, y0, x1, y1 = cell["bbox"]
-        cx0 = max(0, x0 + 3)
-        cy0 = max(0, y0 + 3)
-        cx1 = min(W, x1 - 3)
-        cy1 = min(H, y1 - 3)
+        cx0 = max(0, int(round(x0 * ratio)) + margin_in)
+        cy0 = max(0, int(round(y0 * ratio)) + margin_in)
+        cx1 = min(W, int(round(x1 * ratio)) - margin_in)
+        cy1 = min(H, int(round(y1 * ratio)) - margin_in)
         if cx1 - cx0 < 8 or cy1 - cy0 < 8:
             cell_texts[(cell["r"], cell["c"])] = []
             continue
 
-        crop = img_bgr[cy0:cy1, cx0:cx1]
+        crop = src_img[cy0:cy1, cx0:cx1]
 
         # Sprawdz skosny podzial w lewej gornej komorce naglowka (r==0, c==0)
         diag_info = detect_diagonal_split(crop) if (cell["r"] == 0 and cell["c"] == 0) else None
@@ -2052,6 +2092,126 @@ def download_all_polish_dicts(base_dir: Path) -> None:
     print("============================================================")
 
 
+
+# Rdzen najczestszych polskich slow i odmian (Tier 1 = bardzo czeste ogolnopolskie, Tier 2 = czeste naukowe/ekonomiczne)
+# Zapobiega wybieraniu rzadkich wyrazow ze slownika (np. "tępiej" zamiast "lepiej", "przemyśl" zamiast "przemysł").
+_POLISH_FREQ_T1 = {
+    "jest", "nie", "się", "tak", "ale", "czy", "już", "tylko", "może", "można", "należy",
+    "trzeba", "warto", "bardzo", "bardziej", "najbardziej", "lepiej", "najlepiej", "gorzej",
+    "więcej", "najwięcej", "mniej", "najmniej", "mało", "dużo", "wiele", "wielu", "wieloma",
+    "również", "także", "jednak", "jednakże", "natomiast", "ponieważ", "dlatego", "zatem",
+    "więc", "wtedy", "wówczas", "zawsze", "często", "rzadko", "czasem", "nigdy", "właśnie",
+    "zarówno", "pomiędzy", "między", "przez", "przed", "przy", "nad", "pod", "wobec", "według",
+    "wśród", "wokół", "podczas", "poprzez", "mimo", "pomimo", "zamiast", "oprócz", "ponad",
+    "który", "która", "które", "którego", "której", "którym", "których", "którymi", "którą", "którzy",
+    "każdy", "każda", "każde", "każdego", "każdej", "każdym", "każdym", "wszystko", "wszyscy",
+    "wszystkie", "wszystkich", "wszystkim", "wszystkimi", "żaden", "żadna", "żadne", "żadnego", "żadnej",
+    "taki", "taka", "takie", "takiego", "takiej", "takim", "takich", "taką", "sam", "sama", "samo",
+    "samego", "samej", "samym", "samych", "inny", "inna", "inne", "innego", "innej", "innym", "innych",
+    "nowy", "nowa", "nowe", "nowego", "nowej", "nowym", "nowych", "stary", "stara", "stare",
+    "dobry", "dobra", "dobre", "dobrego", "dobrej", "dobrym", "dobrych", "zły", "zła", "złe",
+    "duży", "duża", "duże", "dużego", "dużej", "dużym", "dużych", "mały", "mała", "małe", "małego", "małej",
+    "wysoki", "wysoka", "wysokie", "wysokiego", "wysokim", "wysokich", "niski", "niska", "niskie",
+    "szeroki", "szeroka", "szerokie", "szerokim", "wąski", "wielki", "wielka", "wielkie",
+    "pełny", "pełna", "pełne", "pełnego", "pełnej", "pełnym", "pełnych", "zupełny", "zupełna", "zupełne",
+    "cały", "cała", "całe", "całego", "całej", "całym", "całych", "całkowicie", "całkowity", "całkowita",
+    "słaby", "słaba", "słabe", "słabego", "słabej", "słabym", "silny", "silna", "silne", "silnym",
+    "stały", "stała", "stałe", "stałego", "stałej", "stałym", "stałych", "ciągły", "ciągła", "ciągłe",
+    "główny", "główna", "główne", "głównego", "głównej", "głównym", "głównych", "głównie",
+    "własny", "własna", "własne", "własnego", "własnej", "własnym", "własnych",
+    "wspólny", "wspólna", "wspólne", "wspólnego", "wspólnej", "wspólnym", "wspólnych",
+    "ogólny", "ogólna", "ogólne", "ogólnego", "ogólnej", "ogólnym", "ogólnych", "ogólnie",
+    "szczególny", "szczególna", "szczególne", "szczególnie", "ściśle", "ścisły", "ścisła", "ścisłe",
+    "bliski", "bliska", "bliskie", "zbliżony", "zbliżona", "zbliżone", "daleki", "daleko", "dalszy", "dalsze",
+    "szybki", "szybka", "szybkie", "szybko", "wolny", "wolna", "wolne", "trudny", "trudna", "trudne",
+    "prosty", "prosta", "proste", "łatwy", "łatwa", "łatwe", "łatwo", "ważny", "ważna", "ważne",
+    "istotny", "istotna", "istotne", "istotnych", "konieczny", "konieczna", "konieczne",
+    "możliwy", "możliwa", "możliwe", "niemożliwe", "prawdziwy", "słuszny", "słuszna", "słuszne", "słuszności",
+    "był", "była", "było", "były", "byli", "być", "będzie", "będą", "będąc", "byłoby", "byłaby",
+    "miał", "miała", "miało", "miały", "mieli", "mieć", "ma", "mają", "mając",
+    "mógł", "mogła", "mogło", "mogły", "mogli", "móc", "mogą", "mogące",
+    "musi", "muszą", "musiał", "musiała", "musiały", "powinien", "powinna", "powinno", "powinny",
+    "chce", "chcą", "chciał", "chciała", "chęć", "wie", "wiedzą", "wiedział", "zna", "znają", "znany",
+    "daje", "dają", "dał", "dała", "dało", "dawało", "dawała", "dawały", "dawać",
+    "staje", "stają", "stał", "stało", "stały", "stali", "został", "została", "zostało", "zostały", "zostanie",
+    "okazał", "okazała", "okazało", "okazały", "wykazywał", "wykazywała", "wykazywały",
+    "stwierdził", "stwierdziła", "stwierdziło", "stwierdzili", "potwierdził", "potwierdziła", "potwierdziły",
+    "przeprowadził", "przeprowadziła", "przeprowadziłem", "przeprowadzonych",
+    "przeanalizował", "sformułował", "sformułowała", "określił", "określiła", "określili", "określone", "określonych",
+    "występuje", "występują", "następuje", "następują", "funkcjonuje", "obejmuje", "umożliwia", "powoduje",
+    "decyduje", "ogłasza", "przekonuje", "przedstawia", "zachęca", "uzyskuje", "określa", "wzywa", "zezwala",
+    "działa", "działają", "działać", "działania", "działaniu", "działanie", "współdziałania", "współdziałanie",
+    "pracuje", "pracują", "pracujących", "pracy", "praca", "pracę", "pracownik", "pracownika", "pracowników", "pracownicy",
+    "człowiek", "człowieka", "ludzie", "ludzi", "ludziom", "ludźmi", "osoba", "osoby", "osobie", "osób",
+    "czas", "czasu", "czasie", "czasem", "rok", "roku", "lat", "lata", "latach", "dzień", "dnia",
+    "miejsce", "miejsca", "miejscu", "sposób", "sposobu", "sposobie", "cel", "celu", "cele", "celów",
+    "wynik", "wyniku", "wyniki", "wyników", "skutek", "skutki", "przyczyna", "przyczyny", "powód", "powodu",
+    "wpływ", "wpływu", "wpływem", "znaczenie", "znaczenia", "rola", "roli", "rolę", "wartość", "wartości",
+    "poziom", "poziomu", "poziomie", "stopień", "stopnia", "stopniu", "stopniem", "zakres", "zakresu", "zakresie",
+    "stan", "stanu", "stanie", "sytuacja", "sytuacji", "sytuację", "warunki", "warunków", "warunkach",
+    "problem", "problemu", "problemy", "problemów", "zadanie", "zadania", "zadań", "sprawa", "sprawy",
+    "decyzja", "decyzji", "decyzję", "decyzje", "decyzjach", "decyzjami", "wybór", "wyboru",
+    "podstawa", "podstawy", "podstawie", "podstawę", "podstawą", "podstawowe", "podstawowych", "podstawowy",
+    "zasada", "zasady", "zasad", "zasadą", "reguła", "reguły", "norma", "normy", "prawo", "prawa",
+    "forma", "formy", "formie", "kształt", "rodzaj", "rodzaju", "typ", "typu", "styl", "stylu", "style", "stylów",
+    "system", "systemu", "systemie", "systemy", "systemów", "struktura", "struktury", "strukturę", "strukturą",
+    "proces", "procesu", "procesie", "procesy", "procesów", "metoda", "metody", "metod", "metodą",
+    "środek", "środka", "środki", "środków", "narzędzie", "narzędzia", "element", "elementy", "elementów",
+    "część", "części", "całość", "całości", "grupa", "grupy", "grupie", "zespół", "zespołu", "zespoły", "zespołów",
+    "organizacja", "organizacji", "organizację", "organizacją", "organizacje", "organizacyjny", "organizacyjna", "organizacyjne", "organizacyjnego", "organizacyjnej",
+    "zarządzanie", "zarządzania", "zarządzaniu", "zarządzaniem", "kierowanie", "kierowania", "kierowaniu",
+    "kierownik", "kierownika", "kierownicy", "kierowników", "kierownictwo", "kierownictwa",
+    "dyrektor", "dyrektora", "dyrektorowi", "dyrektorów", "dyrekcja", "dyrekcji",
+    "przełożony", "przełożonego", "przełożonych", "podwładny", "podwładnego", "podwładni", "podwładnych", "podwładnym",
+    "przedsiębiorstwo", "przedsiębiorstwa", "przedsiębiorstwie", "przedsiębiorstw", "przedsiębiorstwach", "przedsiębiorstwami",
+    "firma", "firmy", "firmie", "firmy", "zakład", "zakładu", "oddział", "oddziału", "oddziałów", "oddziałach",
+    "przemysł", "przemysłu", "przemyśle", "przemysłowy", "gospodarka", "gospodarki", "rynek", "rynku", "rynkowej",
+    "produkcja", "produkcji", "produkcję", "produkcyjnej", "usługi", "usług", "handel", "handlu",
+    "informacja", "informacji", "informację", "informacje", "wiedza", "wiedzy", "wiedzę", "nauka", "nauki",
+    "badanie", "badania", "badań", "teoria", "teorii", "praktyka", "praktyki", "praktyce", "praktycznych",
+    "analiza", "analizy", "ocena", "oceny", "oceną", "opinia", "opinii", "opinię", "opinie", "zdanie", "zdaniem",
+    "pomysł", "pomysłu", "pomysły", "pomysłów", "inicjatywa", "inicjatywy", "wyobraźnia", "wyobraźni",
+    "zaufanie", "zaufania", "zaufaniem", "dbałość", "dbałości", "sprawność", "sprawności", "efektywność", "efektywności",
+    "jakość", "jakości", "ilość", "ilości", "wielkość", "wielkości", "koszt", "koszty", "kosztów", "zysk", "zysku", "zyskiem",
+    "kontrola", "kontroli", "plan", "planu", "plany", "planów", "planowanie", "planowania", "procedura", "procedury",
+    "wymiana", "wymiany", "zmiana", "zmiany", "zmianie", "zmian", "rozwój", "rozwoju", "postęp", "postępu",
+    "źródło", "źródła", "źródeł", "przykład", "przykładu", "przykładem", "tabela", "tabeli", "rysunek", "schemat",
+    "rozdział", "rozdziału", "strona", "strony", "stosunek", "stosunku", "stosunki", "stosunków",
+    "odpowiedzialność", "odpowiedzialności", "swoboda", "swobody", "wolność", "władza", "władzy",
+    "atmosfera", "atmosfery", "atmosferę", "solidarność", "solidarności", "motywacja", "motywacji", "motywacyjny",
+    "nagroda", "nagrody", "nagradzanie", "premiowanie", "premiowania", "sankcja", "sankcje", "sankcjami", "strach",
+    "mechanizm", "mechanizmu", "mechanizmy", "mechanizmów", "mechanizmem", "hierarchia", "hierarchii", "hierarchie",
+    "środowisko", "środowiska", "otoczenie", "otoczenia", "kierunek", "kierunku", "kierunkach",
+    "wewnętrzny", "wewnętrzna", "wewnętrzne", "wewnętrznego", "wewnętrznej", "wewnętrznym",
+    "zewnętrzny", "zewnętrzna", "zewnętrzne", "zewnętrznego", "zewnętrznej", "zewnętrznym",
+    "jednostka", "jednostki", "ekipa", "ekipy", "komórka", "komórki", "stanowisko", "stanowiska", "stanowisk",
+    "technologia", "technologii", "techniczny", "techniczna", "techniczne", "elektroniczny",
+    "społeczny", "społeczna", "społeczne", "społecznego", "społecznej", "ekonomiczny", "ekonomiczna", "ekonomiczne",
+    "polityczny", "polityczna", "polityczne", "historyczny", "teoretyczny", "teoretyczna", "polski", "polskim", "polskiej",
+}
+
+_POLISH_FREQ_T2 = {
+    "autokratyczny", "autokratyczna", "autokratyczne", "partycypacja", "partycypacji",
+    "partycypacyjny", "partycypacyjna", "partycypacyjne", "partycypacyjnego",
+    "konsultacja", "konsultacji", "konsultacją", "konsultacyjny", "konsultacyjnym", "konsultowane",
+    "decentralizacja", "decentralizacją", "centralizacja", "scentralizowania", "zcentralizowaną",
+    "sformalizowania", "sformalizowaną", "zróżnicowania", "zróżnicowanie", "zróżnicowaną",
+    "integracja", "integracji", "integrująca", "integrującym", "koordynatorzy", "koordynacja",
+    "demokratyzacja", "demokratyzacji", "paternalistyczna", "paternalistyczny", "życzliwy",
+    "mechanistyczny", "organiczny", "plastycznie", "plastycznego", "spożywczego", "kontenerów",
+    "wertykalną", "horyzontalną", "pionowym", "poziomym", "ukośnym", "międzyfunkcyjna", "międzyfunkcyjne",
+    "indywidualnej", "indywidualni", "indywidualne", "kompetencji", "instrukcje", "precyzyjne", "precyzji",
+    "okazjonalne", "okazyjne", "dystansem", "serdeczne", "sugestie", "sugestię", "akceptuje",
+    "nastawienia", "operacyjnych", "banku", "narodowym", "tezę", "dyrektyw", "brytyjskich",
+    "wyszczególnienie", "marketing", "marketingu", "niepewnego", "niepewny", "pewny", "pewnego",
+    "konkurencyjna", "niestabilnego", "ustabilizowanej", "nieustabilizowanego", "zmiennego",
+    "giętkość", "prostota", "podatnej", "przedefiniować", "dostosowany", "dostosowując",
+    "narażania", "zatajenia", "odmiennej", "przeciwstawić", "przeważy", "odwagę", "propozycji",
+    "rozwiązanie", "zagadnienie", "wyróżnia", "zależności", "zależna", "mierzona", "netto",
+    "kierowniczych", "skoncentrowane", "personel", "personelu", "postawa", "średni", "średnia",
+}
+
+
 class PolishOCRCorrector:
     """
     Korektor typowych bledow OCR w oparciu o pelny polski slownik odmian (SJP / Hunspell pl_PL).
@@ -2065,7 +2225,30 @@ class PolishOCRCorrector:
         self.source_name = source_name
         self._lookup_cache: dict[str, bool] = {}
         self._word_cache: dict[str, str] = {}
+        self.corpus_counts: dict[str, int] = {}
         self.fixes_count = 0
+
+    def observe_text(self, text: str) -> None:
+        """Zlicza poprawne polskie wyrazy z tekstu ksiazki, aby czestsze slowa wygrywaly przy kolizjach."""
+        word_re = re.compile(r"(?<![A-Za-z0-9_/])([A-Za-zÀ-ɏ]{3,})(?![A-Za-z0-9_])")
+        for part in re.split(r"(<[^>]+>)", text):
+            if not part or part.startswith("<"):
+                continue
+            for w in word_re.findall(part):
+                low = w.lower()
+                if self.is_valid_any_case(w):
+                    self.corpus_counts[low] = self.corpus_counts.get(low, 0) + 1
+
+    def _freq_bonus(self, cand_low: str) -> float:
+        bonus = 0.0
+        if cand_low in _POLISH_FREQ_T1:
+            bonus += 0.48
+        elif cand_low in _POLISH_FREQ_T2:
+            bonus += 0.24
+        cnt = self.corpus_counts.get(cand_low, 0)
+        if cnt > 0:
+            bonus += min(0.35, 0.14 * math.log1p(cnt))
+        return bonus
 
     def is_valid(self, word: str) -> bool:
         res = self._lookup_cache.get(word)
@@ -2091,17 +2274,29 @@ class PolishOCRCorrector:
         pq: list[tuple[float, int, int, str]] = [(0.0, 0, 0, base_low)]
         visited: dict[str, float] = {base_low: 0.0}
         pops = 0
-        max_pops = 220
+        max_pops = 280
+        # Zbieramy WSZYSTKIE poprawne kandydaty w oknie kosztu (first_cost + 0.55),
+        # zeby slowa czeste (np. "lepiej") wygrywaly z rzadkimi (np. "tępiej")!
+        found: list[tuple[float, str]] = []
+        search_limit = max_cost
 
         while pq and pops < max_pops:
             cost, edits, tb_cnt, cur = heapq.heappop(pq)
+            if cost > search_limit + 1e-9:
+                break
             if cost > visited.get(cur, 999.0) + 1e-9:
                 continue
             pops += 1
 
             if edits > 0:
                 if self.is_valid(cur) or (is_capitalized and self.is_valid(cur.capitalize())):
-                    return cur
+                    score = cost - self._freq_bonus(cur)
+                    found.append((score, cur))
+                    if len(found) == 1:
+                        search_limit = min(max_cost, cost + 0.55)
+                    if len(found) >= 8:
+                        break
+                    continue
 
             if edits >= 3:
                 continue
@@ -2147,6 +2342,9 @@ class PolishOCRCorrector:
                                     visited[nxt] = nc
                                     heapq.heappush(pq, (nc, edits + 1, tb_cnt + 1, nxt))
 
+        if found:
+            found.sort(key=lambda item: (item[0], item[1]))
+            return found[0][1]
         return None
 
     def correct_word(self, word: str) -> str:
@@ -2194,6 +2392,7 @@ class PolishOCRCorrector:
         return word
 
     def correct_markdown(self, md_text: str) -> tuple[str, int]:
+        self.observe_text(md_text)
         before = self.fixes_count
         parts = re.split(r"(<[^>]+>)", md_text)
         word_re = re.compile(r"(?<![A-Za-z0-9_/])([A-Za-z\u00C0-\u024F]+)(?![A-Za-z0-9_])")
@@ -2472,7 +2671,8 @@ def run_ocr_job(
             print(f"[OK VL] Strona {pno}/{p_end} | {len(page_text):4d} znaków{fix_txt} | {dt:.1f}s | pozostało ok. {format_eta(avg * (p_end - pno))}")
     else:
         ocr = load_ppocr_pipeline(device, threads)
-        render_scale = 3.0 if device != "cpu" else 2.6
+        render_scale = 3.2 if device != "cpu" else 3.0
+        hi_scale = 4.2  # ~300 DPI dla drobnego druku w przypisach (8pt) i tabelach!
         tag = "TURBO" if device != "cpu" else "CPU"
 
         def safe_predict(img):
@@ -2506,25 +2706,53 @@ def run_ocr_job(
             detected_arrows = detect_standalone_arrows(img_bgr, exclude_bboxes=table_bboxes)
             fn_rules = detect_footnote_rules(img_bgr, exclude_bboxes=table_bboxes)
 
+            # Jesli na stronie sa tabele lub przypisy (drobny druk 8-9pt), wyrenderuj 300 DPI dla ostrzejszego OCR!
+            hi_img_bgr = None
+            hi_ratio = 1.0
+            if detected_tables or fn_rules:
+                pil_hi = doc[pno - 1].render(scale=hi_scale).to_pil().convert("RGB")
+                hi_img_bgr = cv2.cvtColor(np.array(pil_hi), cv2.COLOR_RGB2BGR)
+                hi_ratio = hi_img_bgr.shape[0] / float(img_h)
+                del pil_hi
+
             table_blocks: list[tuple[float, str]] = []
             masked_img = img_bgr.copy() if (detected_tables or detected_arrows or fn_rules) else img_bgr
+            fn_hi_items: list[tuple[float, float, str]] = []
 
             for fy, (fx, fy_i, fw, fh) in fn_rules:
                 table_blocks.append((fy, '<hr class="footnote-sep"/>'))
-                masked_img[max(0, fy_i - 2):min(img_h, fy_i + fh + 2), max(0, fx - 2):min(img_bgr.shape[1], fx + fw + 2)] = 255
+                # Zamaskuj cala strefe przypisu ponizej kreski na obrazie bazowym i odczytaj ja w 300 DPI!
+                fn_y_start_base = min(img_h, fy_i + fh + 2)
+                masked_img[max(0, fy_i - 2):img_h, :] = 255
+                if hi_img_bgr is not None and fn_y_start_base < img_h - 10:
+                    hi_y0 = max(0, int(round(fn_y_start_base * hi_ratio)))
+                    fn_crop = hi_img_bgr[hi_y0:, :]
+                    if fn_crop.shape[0] >= 16:
+                        fn_clean = preprocess_for_ocr(fn_crop)
+                        fn_pad = 16
+                        fn_padded = cv2.copyMakeBorder(fn_clean, fn_pad, fn_pad, fn_pad, fn_pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                        fn_res = safe_predict(fn_padded)
+                        for cy, cx, ctxt in extract_lines_from_result(fn_res):
+                            y_mapped = (hi_y0 + max(0.0, cy - fn_pad)) / hi_ratio
+                            x_mapped = max(0.0, cx - fn_pad) / hi_ratio
+                            fn_hi_items.append((y_mapped, x_mapped, ctxt))
 
             for tbl in detected_tables:
                 tx0, ty0, tx1, ty1 = tbl["bbox"]
-                tbl_md = ocr_table_to_markdown(img_bgr, tbl, safe_predict)
+                tbl_md = ocr_table_to_markdown(img_bgr, tbl, safe_predict, hi_img_bgr=hi_img_bgr, hi_ratio=hi_ratio)
                 table_blocks.append((float(ty0), tbl_md))
                 masked_img[max(0, ty0 - 2):min(img_h, ty1 + 2), max(0, tx0 - 2):min(img_bgr.shape[1], tx1 + 2)] = 255
 
             for _ay, _ax, _asym, (ax, ay, aw, ah) in detected_arrows:
                 masked_img[max(0, ay - 2):min(img_h, ay + ah + 2), max(0, ax - 2):min(img_bgr.shape[1], ax + aw + 2)] = 255
 
-            # 3. Rozpoznaj tekst akapitowy poza tabelami i strzalkami, po czym wstaw strzalki na ich miejsca
-            res = safe_predict(masked_img)
+            if hi_img_bgr is not None:
+                del hi_img_bgr
+
+            # 3. Rozpoznaj tekst akapitowy po delikatnym wyostrzeniu i odszumieniu, polacz ze strzalkami i przypisami 300 DPI
+            res = safe_predict(preprocess_for_ocr(masked_img))
             items = extract_lines_from_result(res)
+            items.extend(fn_hi_items)
             for ay, ax, asym, _abbox in detected_arrows:
                 items.append((ay, ax, asym))
 
