@@ -1,0 +1,5 @@
+paddleocr[doc-parser]
+pypdfium2
+opencv-python-headless
+markdown
+spylls

@@ -1,0 +1,33 @@
+PELNY PAKIET OCR POD WINDOWS v8 (PRZYPISY KLIKALNE + INDEKS GORNY + PELNE SLOWNIKI)
+===================================================================================
+
+ZAWARTOSC PACZKI:
+1. START_OCR_AUTO.bat          - Glowny starter z auto-detekcja sprzetu (Ryzen/RTX) + wybor przypisow.
+2. START_OCR_RYZEN1700.bat     - Bezposredni starter CPU dla Ryzen 7 1700 + GTX 1050 Ti.
+3. START_OCR_RTX3060Ti.bat     - Bezposredni starter GPU dla RTX 3060 Ti 8 GB (VL / TURBO).
+4. POPRAW_SLOWNIKIEM.bat       - Korekta slownikowa + wybor ukladu przypisow na istniejacym .md.
+5. POBIERZ_SLOWNIKI.bat        - Jednorazowe pobranie PELNYCH polskich slownikow z odmianami
+                                 do folderu slownik_pl/:
+                                   * SJP.pl odm.txt (~3.5 mln odmienionych form slow polskich)
+                                   * LibreOffice Hunspell pl_PL.dic + pl_PL.aff
+6. AKTUALIZUJ_OCR.bat          - Aktualizacja PaddleOCR / PaddlePaddle z PyPI lub GitHuba.
+7. ocr_silnik.py               - Wspolny silnik OCR (v8):
+                                 * wykrywa odnosniki przypisow w tekscie (w tym zgubiona jedynke,
+                                   np. "demokratyzacji6." -> "demokratyzacji^16.") i formatuje je
+                                   jako indeks gorny <sup>,
+                                 * dwa tryby przypisow do wyboru w menu:
+                                     [1] na dole strony (jak w ksiazce, z klikalnym powrotem)
+                                     [2] na koncu pliku w sekcji "Przypisy" jako klikalne lacza
+                                         dwukierunkowe (dziala w HTML i miedzy plikami w EPUB!),
+                                 * laczy wszystkie dostepne slowniki z folderu slownik_pl/
+                                   (wlasny_slownik.txt + SJP odm.txt + LibreOffice pl_PL).
+8. slownik_pl/wlasny_slownik.txt - Dolaczony slownik terminologii ksiazki i nazwisk (mozesz dopisywac
+                                   wlasne slowa, po jednym w wierszu).
+9. requirements_cpu.txt / requirements_gpu.txt - Listy pakietow Pythona.
+
+JAK NAJSZYBCIEJ ZACZAC:
+1. Rozpakuj cala paczke do folderu roboczego (nadpisujac stare pliki).
+2. Kliknij POBIERZ_SLOWNIKI.bat — w ~10 sekund pobierze do slownik_pl/ pelny slownik odmian
+   SJP.pl (odm.txt) oraz LibreOffice pl_PL (od tej pory dzialaja calkowicie offline).
+3. Przeciagnij istniejacy plik test_ryzen_str_154.md na POPRAW_SLOWNIKIEM.bat
+   (albo uruchom START_OCR_AUTO.bat / START_OCR_RYZEN1700.bat) i wybierz uklad przypisow [1] lub [2].
