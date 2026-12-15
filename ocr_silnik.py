@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v12 (poprawiona detekcja kreski przypisow bez zlewania slow + 300 DPI przypisy/tabele + ranking czestosci + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v15 (wyrownany rozmiar czcionki naglowkow skosnych w EPUB + wizualny cudzyslow „ + 300 DPI + slowniki + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -528,18 +528,18 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
         "p { margin: 0 0 0.58em 0; text-indent: 1.3em; }\n"
         "p.dash-item { margin: 0 0 0.36em 0; padding-left: 1.35em; text-indent: -0.95em; text-align: justify; }\n"
         "span.dash-mark { display: inline-block; width: 0.95em; text-indent: 0; }\n"
-        "table { border-collapse: collapse; width: 100%; max-width: 100%; table-layout: fixed; margin: 0.8em 0; font-size: 0.72em; line-height: 1.28; text-align: left; word-wrap: break-word; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }\n"
+        "table { border-collapse: collapse; width: 100%; max-width: 100%; table-layout: fixed; margin: 0.8em 0; font-size: 0.78em; line-height: 1.28; text-align: left; word-wrap: break-word; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }\n"
         "tr { break-inside: avoid; page-break-inside: avoid; }\n"
         "th, td { border: 1px solid #333; padding: 3px 4px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }\n"
         "th { background-color: #f0f0f0; font-weight: bold; }\n"
-        "th.diag-cell { position: relative; padding: 3px 4px; width: 27%; min-width: 0; font-size: 0.78em; line-height: 1.15; vertical-align: middle; overflow: hidden; }\n"
+        "th.diag-cell { position: relative; padding: 4px 5px; width: 30%; min-width: 0; font-size: 0.96em; line-height: 1.15; vertical-align: middle; overflow: hidden; }\n"
         "th.diag-cell .diag-svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }\n"
         "th.diag-cell .diag-top, th.diag-cell .diag-bottom { position: relative; z-index: 1; margin: 0; padding: 0; text-indent: 0; hyphens: none; white-space: normal; }\n"
-        "th.diag-tl-br .diag-top { text-align: right; margin-bottom: 2.5em; }\n"
+        "th.diag-tl-br .diag-top { text-align: right; margin-bottom: 2.75em; }\n"
         "th.diag-tl-br .diag-bottom { text-align: left; }\n"
-        "th.diag-bl-tr .diag-top { text-align: left; margin-bottom: 2.5em; }\n"
+        "th.diag-bl-tr .diag-top { text-align: left; margin-bottom: 2.75em; }\n"
         "th.diag-bl-tr .diag-bottom { text-align: right; }\n"
-        "th.diag-multiline .diag-top { margin-bottom: 2.8em; }\n"
+        "th.diag-multiline .diag-top { margin-bottom: 3.1em; }\n"
         "hr.footnote-sep { border: none; border-top: 1px solid #555; width: 32%; margin: 1em 0 0.4em 0; }\n"
         "section.footnotes-sec { margin: 0.35em 0 0.6em 0; padding: 0; }\n"
         "div.fn-entry { font-size: 0.84em; line-height: 1.42; margin: 0.32em 0; padding-left: 1.65em; text-indent: -1.65em; text-align: justify; color: #222; }\n"
@@ -970,6 +970,9 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     s = re.sub(r"[ \t]{2,}", " ", text)
     s = re.sub(r"[ \t]+\n", "\n", s)
 
+    # Podwojny przecinek przed cytatem (,,tekst" / ,,tekst”) -> polski cudzyslow „tekst” (PRZED regulami przecinkow!)
+    s = re.sub(r',,([^"”\n]{1,140}?)[”"]', r"„\1”", s)
+
     s = re.sub(r"[ \t]+([,;:\!\?\)\]\»”])", r"\1", s)
     s = re.sub(r"[ \t]+\.(?!\.\.)", ".", s)
     s = re.sub(r"([\(\[„«])[ \t]+", r"\1", s)
@@ -998,8 +1001,12 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     if "&quot;" in s:
         s = s.replace("&quot;", '"')
     s = re.sub(r'"([^"\n]{1,140}?)"', r"„\1”", s)
-    s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"\n\(\)]{1,80}?)"\)', r'(„\1”)', s)
+    s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"„”\n\(\)]{1,80}?)[”"]\)', r'(„\1”)', s)
     s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)', "”", s)
+
+    # Normalizacja naglowkow zrodel pod tabelami i rysunkami (np. Zródio:, Zrodio:, Żródlo: -> Źródło:)
+    s = re.sub(r"(?m)^([ 	]*)[ŹŻZ]r[óo]d[łli1][o0]\s*:", r"\1Źródło:", s)
+    s = re.sub(r"(?m)^([ 	]*)[ŹŻZ]r[óo]d[łli1]a\s*:", r"\1Źródła:", s)
 
     s = _RE_COMMA_ZE.sub(lambda m: f"{m.group(1)}że{m.group(2)}", s)
     for bad, good in _OCR_DISAMBIG_EXACT.items():
@@ -1626,6 +1633,272 @@ def extract_lines_from_result(res_list) -> list[tuple[float, float, str]]:
     return items
 
 
+
+def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float, str]]:
+    """Wyciaga (y0, x0, y1, x1, tekst) z wyniku PaddleOCR 3.x lub 2.x (do wizualnej weryfikacji cudzyslowow)."""
+    import numpy as np
+    items: list[tuple[float, float, float, float, str]] = []
+    for res in res_list:
+        if res is None:
+            continue
+        data = res.json["res"] if hasattr(res, "json") and isinstance(res.json, dict) and "res" in res.json else res
+        if isinstance(data, dict) and "rec_texts" in data:
+            texts = data.get("rec_texts") or []
+            polys = data.get("rec_polys") or data.get("dt_polys") or []
+            for idx, txt in enumerate(texts):
+                t = str(txt).strip()
+                if not t:
+                    continue
+                if idx < len(polys) and len(polys[idx]) > 0:
+                    pts = np.asarray(polys[idx], dtype=np.float32)
+                    y0, y1 = float(pts[:, 1].min()), float(pts[:, 1].max())
+                    x0, x1 = float(pts[:, 0].min()), float(pts[:, 0].max())
+                else:
+                    y0, y1 = float(idx * 30), float(idx * 30 + 22)
+                    x0, x1 = 0.0, 200.0
+                items.append((y0, x0, y1, x1, t))
+        elif isinstance(data, list):
+            for entry in data:
+                if not entry or len(entry) < 2:
+                    continue
+                box, rec = entry[0], entry[1]
+                t = str(rec[0]).strip() if isinstance(rec, (list, tuple)) else str(rec).strip()
+                if not t:
+                    continue
+                pts = np.asarray(box, dtype=np.float32)
+                items.append((
+                    float(pts[:, 1].min()),
+                    float(pts[:, 0].min()),
+                    float(pts[:, 1].max()),
+                    float(pts[:, 0].max()),
+                    t,
+                ))
+    return items
+
+
+def find_visual_opening_quotes_in_line(line_gray) -> list[float]:
+    """
+    Wizualnie wykrywa polski dolny cudzyslow otwierajacy „ (U+201E) na wycinku jednego wiersza skanu.
+    PaddleOCR czesto pomija ten znak (dwa male przecinki na linii bazowej przed poczatkiem wyrazu).
+    Zwraca liste wzglednych pozycji x (0.0..1.0 wzdloz szerokosci tuszu w wierszu).
+    """
+    import cv2
+    import numpy as np
+
+    h, w = line_gray.shape
+    if h < 10 or w < 30:
+        return []
+    bw = (line_gray < 180).astype(np.uint8)
+    row_proj = bw.sum(axis=1)
+    if row_proj.max() < 5:
+        return []
+
+    xh_rows = np.where(row_proj >= 0.38 * row_proj.max())[0]
+    if len(xh_rows) < 4:
+        return []
+    xh_top, xh_bot = int(xh_rows[0]), int(xh_rows[-1])
+    xh = max(5, xh_bot - xh_top + 1)
+
+    col_ink = bw.sum(axis=0) > 0
+    xs_all = np.where(col_ink)[0]
+    if len(xs_all) < 10:
+        return []
+    line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
+    line_w = max(1, line_x1 - line_x0)
+
+    n, _lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    upper_lim = max(0, int(round(xh_top + 0.42 * xh)))
+    low_marks = []
+    for i in range(1, n):
+        cx, cy, cw, ch, area = st[i]
+        if area < 3 or cy < upper_lim:
+            continue
+        if not (max(2, int(0.22 * xh)) <= ch <= max(5, int(0.95 * xh))):
+            continue
+        if cw > max(6, int(1.8 * xh)):
+            continue
+        above = bw[:upper_lim, cx:cx + cw]
+        if above.size > 0 and above.sum() > 0:
+            continue
+        low_marks.append((int(cx), int(cy), int(cw), int(ch), int(area)))
+
+    if not low_marks:
+        return []
+    low_marks.sort(key=lambda m: m[0])
+
+    clusters = []
+    cur = [low_marks[0]]
+    max_pair_gap = max(2, int(round(0.45 * xh)))
+    for m in low_marks[1:]:
+        if m[0] - (cur[-1][0] + cur[-1][2]) <= max_pair_gap:
+            cur.append(m)
+        else:
+            clusters.append(cur)
+            cur = [m]
+    clusters.append(cur)
+
+    found_quotes: list[float] = []
+    for cl in clusters:
+        gx0 = min(m[0] for m in cl)
+        gx1 = max(m[0] + m[2] for m in cl)
+        gw = gx1 - gx0
+        is_double = (len(cl) >= 2 and gw <= 1.8 * xh) or (
+            len(cl) == 1 and max(4, int(0.50 * xh)) <= gw <= 1.6 * xh
+        )
+        if not is_double:
+            continue
+
+        # Bezposrednio po prawej stronie musi stac pelna litera (poczatek wyrazu, nie koniec wyrazu!)
+        right_search_end = min(w, gx1 + max(3, int(round(0.50 * xh))))
+        right_upper = bw[xh_top:upper_lim, gx1:right_search_end]
+        if right_upper.size == 0 or right_upper.sum() < 2:
+            continue
+
+        # Po lewej stronie musi byc poczatek wiersza, spacja albo nawias otwierajacy '('
+        left_ink_cols = np.where(col_ink[:gx0])[0]
+        if len(left_ink_cols) == 0:
+            left_ok = True
+        else:
+            left_gap = gx0 - int(left_ink_cols[-1]) - 1
+            if left_gap >= max(2, int(round(0.28 * xh))):
+                left_ok = True
+            else:
+                lx1 = int(left_ink_cols[-1]) + 1
+                lx0 = max(0, lx1 - max(4, int(round(0.75 * xh))))
+                l_rows = np.where(bw[:, lx0:lx1].any(axis=1))[0]
+                left_ok = (len(l_rows) > 0 and l_rows[0] <= xh_top - 1 and l_rows[-1] >= xh_bot)
+        if not left_ok:
+            continue
+
+        rel_x = (gx0 - line_x0) / float(line_w)
+        found_quotes.append(rel_x)
+
+    return found_quotes
+
+
+def _insert_opening_quote_at_rel_x(text: str, rel_x: float, max_char_idx: int | None = None) -> tuple[str, bool]:
+    L = len(text)
+    if L < 2:
+        return text, False
+    limit = L if max_char_idx is None else min(L, max_char_idx)
+    candidates = []
+    for m in re.finditer(r'(?:^|(?<=[\s\(\[–—]))(?=[A-Za-z\u00C0-\u024F0-9])', text):
+        pos = m.start()
+        if pos < limit:
+            if pos > 0 and text[pos - 1] in '„"«“':
+                continue
+            candidates.append(pos)
+    if not candidates:
+        return text, False
+
+    best_pos = min(candidates, key=lambda p: abs((p / float(L)) - rel_x))
+    if abs((best_pos / float(L)) - rel_x) > 0.14:
+        return text, False
+    if best_pos >= 2 and text[best_pos - 2:best_pos] == ",,":
+        return text[:best_pos - 2] + "„" + text[best_pos:], True
+    return text[:best_pos] + "„" + text[best_pos:], True
+
+
+def restore_visual_opening_quotes(
+    img_bgr,
+    box_items: list[tuple[float, float, float, float, str]],
+) -> list[tuple[float, float, str]]:
+    """
+    Dla kazdego wiersza z niedomknietym cudzyslowem zamykajacym (" lub ” bez poprzedzajacego „)
+    sprawdza wizualnie wycinek tego wiersza (a dla cytatow wielowierszowych takze 1-2 wiersze wyzej)
+    i wstawia brakujacy polski cudzyslow otwierajacy „ dokladnie przed wlasciwym wyrazem ze skanu.
+    """
+    import cv2
+
+    if not box_items:
+        return []
+
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    H, W = gray.shape
+
+    # Posortuj wiersze w kolejnosci czytania (z gory na dol, od lewej do prawej)
+    sorted_items = sorted(box_items, key=lambda it: (round(it[0] / 14.0), it[1]))
+    texts = [it[4] for it in sorted_items]
+
+    # Zlicz stan otwarcia cudzyslowow i wykryj niedomkniete cudzyslowy zamykajace
+    open_depth = 0
+    for idx, (y0, x0, y1, x1, _orig_t) in enumerate(sorted_items):
+        t = texts[idx]
+        # Znajdz pozycje znakow cudzyslowu w tym wierszu
+        q_positions = [m.start() for m in re.finditer(r'[„”"]', t)]
+        if not q_positions:
+            continue
+
+        unmatched_close_pos: list[int] = []
+        for qp in q_positions:
+            ch = t[qp]
+            if ch == "„":
+                open_depth += 1
+            elif ch == "”":
+                if open_depth > 0:
+                    open_depth -= 1
+                else:
+                    unmatched_close_pos.append(qp)
+            else:  # prosty cudzyslow "
+                is_after_word = (qp > 0 and bool(re.match(r'[A-Za-z\u00C0-\u024F0-9\.\!\?\)\]]', t[qp - 1])))
+                is_before_word = (qp + 1 < len(t) and bool(re.match(r'[A-Za-z\u00C0-\u024F0-9]', t[qp + 1])))
+                if is_before_word and not is_after_word:
+                    open_depth += 1
+                elif open_depth > 0:
+                    open_depth -= 1
+                else:
+                    unmatched_close_pos.append(qp)
+
+        if not unmatched_close_pos:
+            continue
+
+        # Dla kazdego niedomknietego cudzyslowu zamykajacego szukaj wizualnie „ na skanie!
+        for close_pos in unmatched_close_pos:
+            cur_t = texts[idx]
+            # 1) Sprawdz ten sam wiersz na lewo od close_pos
+            lh = max(12, int(round(y1 - y0)))
+            pad_l = min(int(x0), max(10, int(round(0.9 * lh))))
+            cy0 = max(0, int(round(y0)) - 4)
+            cy1 = min(H, int(round(y1)) + 5)
+            cx0 = max(0, int(round(x0)) - pad_l)
+            cx1 = min(W, int(round(x1)) + 4)
+            rel_close = close_pos / float(max(1, len(cur_t)))
+
+            same_line_qs = [rx for rx in find_visual_opening_quotes_in_line(gray[cy0:cy1, cx0:cx1]) if rx < rel_close - 0.01]
+            inserted = False
+            if same_line_qs:
+                new_t, ok = _insert_opening_quote_at_rel_x(cur_t, same_line_qs[-1], max_char_idx=close_pos)
+                if ok:
+                    texts[idx] = new_t
+                    inserted = True
+
+            # 2) Jesli cytat zaczal sie wiersz lub dwa wiersze wyzej w tym samym akapicie
+            if not inserted:
+                for back in (1, 2):
+                    pidx = idx - back
+                    if pidx < 0:
+                        break
+                    py0, px0, py1, px1, _pt = sorted_items[pidx]
+                    # Upewnij sie, ze to ciagle ten sam akapit (pionowy odstep <= 2.4 * wysokosc wiersza)
+                    if (y0 - py1) > 2.4 * max(lh, py1 - py0) * back:
+                        break
+                    plh = max(12, int(round(py1 - py0)))
+                    ppad_l = min(int(px0), max(10, int(round(0.9 * plh))))
+                    pcy0 = max(0, int(round(py0)) - 4)
+                    pcy1 = min(H, int(round(py1)) + 5)
+                    pcx0 = max(0, int(round(px0)) - ppad_l)
+                    pcx1 = min(W, int(round(px1)) + 4)
+                    prev_qs = find_visual_opening_quotes_in_line(gray[pcy0:pcy1, pcx0:pcx1])
+                    if prev_qs:
+                        new_pt, ok = _insert_opening_quote_at_rel_x(texts[pidx], prev_qs[-1], max_char_idx=None)
+                        if ok:
+                            texts[pidx] = new_pt
+                            inserted = True
+                            break
+
+    return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
+
+
 def format_cell_lines(items: list[tuple[float, float, str]]) -> list[str]:
     """Laczy rozpoznane fragmenty wewnatrz jednej komorki tabeli w czytelne wiersze."""
     if not items:
@@ -1897,8 +2170,8 @@ def assemble_page_markdown(
                     cur_para += " " + line_txt
             continue
 
-        # Podpis tabeli lub zrodlo zawsze jako osobny akapit
-        if re.match(r"^(Tabela|Tabl\.|Rys\.|Źródło|Źródlo|Zrodlo)\s", line_txt, re.IGNORECASE):
+        # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
+        if re.match(r"^(?:Tabela|Tabl\.|Rys\.|[ŹŻZ]r[óo]d[łli1][oa])(?:\s|:)", line_txt, re.IGNORECASE):
             flush_para()
             blocks.append(f"**{line_txt}**" if re.match(r"^(Tabela|Rys\.)\s", line_txt) else line_txt)
             continue
@@ -2309,7 +2582,7 @@ class PolishOCRCorrector:
         return False
 
     def _find_best_candidate(self, base_low: str, is_capitalized: bool) -> str | None:
-        max_cost = 1.55 if is_capitalized else 1.95
+        max_cost = 1.80 if is_capitalized else 1.95
         allow_tier_b = len(base_low) >= 4
         pq: list[tuple[float, int, int, str]] = [(0.0, 0, 0, base_low)]
         visited: dict[str, float] = {base_low: 0.0}
@@ -2772,7 +3045,8 @@ def run_ocr_job(
                         fn_pad = 16
                         fn_padded = cv2.copyMakeBorder(fn_clean, fn_pad, fn_pad, fn_pad, fn_pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
                         fn_res = safe_predict(fn_padded)
-                        for cy, cx, ctxt in extract_lines_from_result(fn_res):
+                        fn_boxes = extract_lines_with_boxes(fn_res)
+                        for cy, cx, ctxt in restore_visual_opening_quotes(fn_padded, fn_boxes):
                             y_mapped = (hi_y0 + max(0.0, cy - fn_pad)) / hi_ratio
                             x_mapped = max(0.0, cx - fn_pad) / hi_ratio
                             fn_hi_items.append((y_mapped, x_mapped, ctxt))
@@ -2789,9 +3063,11 @@ def run_ocr_job(
             if hi_img_bgr is not None:
                 del hi_img_bgr
 
-            # 3. Rozpoznaj tekst akapitowy po delikatnym wyostrzeniu i odszumieniu, polacz ze strzalkami i przypisami 300 DPI
-            res = safe_predict(preprocess_for_ocr(masked_img))
-            items = extract_lines_from_result(res)
+            # 3. Rozpoznaj tekst akapitowy po delikatnym wyostrzeniu i odszumieniu + wizualne odtwarzanie cudzyslowow „
+            body_ocr_img = preprocess_for_ocr(masked_img)
+            res = safe_predict(body_ocr_img)
+            body_boxes = extract_lines_with_boxes(res)
+            items = restore_visual_opening_quotes(body_ocr_img, body_boxes)
             items.extend(fn_hi_items)
             for ay, ax, asym, _abbox in detected_arrows:
                 items.append((ay, ax, asym))

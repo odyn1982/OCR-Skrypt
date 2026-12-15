@@ -1,22 +1,19 @@
-PELNY PAKIET OCR POD WINDOWS v12 (POPRAWIONA KRESKA PRZYPISOW + 300 DPI + RANKING SLOWNIKA)
-==========================================================================================
+PELNY PAKIET OCR POD WINDOWS v15 (WYROWNANA CZCIONKA NAGLOWKOW SKOSNYCH W EPUB)
+===============================================================================
 
-CO POPRAWIONO W v12:
-1. Naprawiony blad wykrywania kreski przypisow (skad bralo sie "nenmowane na pouwaumycm)."
-   oraz brakujace slowo "skoncentrowane" w nawiasie "(kierowanie skoncentrowane na podwladnych)."):
-   - W poprzedniej wersji morfologiczne domykanie poziome (5 px) skleilo litery gestego wyrazu
-     "skoncentrowane" w ostatnim punkcie listy w falszywa pozioma linie, przez co skrypt
-     uciął ten wiersz w polowie wysokosci liter i wrzucil jego dolna polowe do przypisow!
-   - Nowa funkcja detect_footnote_rules() nie skleja liter (domkniecie max 2 px) i wymaga
-     czystego bialego odstepu nad i pod kreska oraz braku tekstu w tym samym wierszu po prawej
-     i po lewej — trafia wylacznie w prawdziwa kreske przypisow.
-2. Polskie cudzyslowy typograficzne dzialaja teraz rowniez wewnatrz przypisow dolnych
-   (naprawa encji &quot; -> „...” / ”).
-3. Zachowane wszystkie ulepszenia z v11:
-   - osobny odczyt przypisow i tabel w 300 DPI + delikatne wyostrzanie,
-   - ranking czestosci slow w korektorze slownikowym (W lepiej pracujacych zamiast tepiej),
-   - przetwarzanie heurystyczne jak w Calibre, tabele EPUB z podzialem skosnym, klikalne przypisy.
+CO POPRAWIONO W v15:
+1. Wyrownanie rozmiaru czcionki w komorce z podzialem skosnym w EPUB (np. Styl / Charakterystyka):
+   - Wczesniej w pliku style.css dla EPUB nakladaly sie dwa zmniejszenia (table: 0.72em
+     oraz th.diag-cell: 0.78em, co dawalo 0.56em — znacznie mniej niz "Dbalosc o personel"
+     ponizej i mniej niz w HTML / PDF).
+   - W v15 tabela w EPUB ma font-size: 0.78em, a komorka skosna font-size: 0.96em
+     (praktycznie 1:1 z pozostalymi naglowkami i wierszami tabeli, jak w oryginalnym PDF),
+     z lekkim poszerzeniem kolumny (30%) i odstepem pionowym (2.75em / 3.1em),
+     dzieki czemu tekst nadal nie nachodzi na linie skosna ani nie przelewa sie na 2 strony.
+2. Zachowane wszystkie poprawki v1-v14 (wizualne odtwarzanie dolnego cudzyslowu „ ze skanu,
+   300 DPI dla przypisow i tabel, korekta Zródio->Źródło, ranking czestosci slownika PL,
+   heurystyka Calibre, pelna szerokosc okienka przypisu, rowne myslniki, EPUB 3/2).
 
-WAZNE PRZY PONOWNYM TESTOWANIU STRONY 154:
-- Usun folder "test_ryzen_str_154_robocze" (albo "test_cpu_str_154_robocze"),
-  zeby skrypt przeliczyl strone 154 od nowa juz bez ucinania slowa "skoncentrowane"!
+SZYBKA AKTUALIZACJA BEZ POWTARZANIA OCR:
+- Rozpakuj paczke z nadpisaniem plikow i przeciagnij istniejacy plik .md na POPRAW_SLOWNIKIEM.bat,
+  aby natychmiast wygenerowac nowy EPUB z wieksza czcionka w komorce skosnej!
