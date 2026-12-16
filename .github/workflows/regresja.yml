@@ -1,0 +1,45 @@
+name: Testy i wydanie OCR-Skrypt
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -B -X utf8 tests/regresja.py
+      - run: python -B -X utf8 -m unittest discover -s tests -p "test_*.py" -v
+
+  publish-v19:
+    if: github.event_name == 'push' && github.repository == 'odyn1982/OCR-Skrypt' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Wydanie v19 ')
+    needs: regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Paczka, suma SHA-256 i publiczne wydanie v19
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat VERSION)" = 19
+          git archive --format=zip --prefix=OCR-Skrypt-v19/ -o OCR-Skrypt-v19.zip "$GITHUB_SHA"
+          unzip -tq OCR-Skrypt-v19.zip
+          sha256sum OCR-Skrypt-v19.zip > OCR-Skrypt-v19.zip.sha256
+          gh release create v19 OCR-Skrypt-v19.zip OCR-Skrypt-v19.zip.sha256 \
+            --target "$GITHUB_SHA" --title "OCR Skrypt v19" --notes-file docs/WYDANIE-v19.md

@@ -1,26 +1,85 @@
-PELNY PAKIET OCR POD WINDOWS v18 (PROSTOWANIE WIERSZA + PROFIL KOLUMNOWY DLA „)
-===============================================================================
+OCR-Skrypt v19 • polski OCR na Windows x64
+==========================================
 
-CO NAPRAWIONO W v18 (NA BAZIE v17):
-1. Naprawiono bledne wstawienie cudzyslowu „ przed niewlasciwym slowem (np. „dotyczące...
-   zamiast „nastawienia na pracownika”) i jednoczesnie przywrocono pewne wykrywanie „:
-   - Przyczyna bledu w v14-v17 bylo lekkie pochylenie zeskanowanych wierszy (ok. 5-6 px
-     spadku linii bazowej na szerokosci strony): globalna wysokosc wiersza gubila „ po lewej
-     stronie (przy 'nastawienia') i brala ulamany brzuszek litery 'd' po prawej (w 'dotyczące')
-     za znak na linii bazowej.
-   - W v18 funkcja find_visual_opening_quotes_in_line() najpierw wyznacza nachylenie linii
-     bazowej wzdloz wiersza (mediana Theil-Sen) i prostuje wycinek, a potem analizuje profil
-     kolumnowy (gorne 55% x-height puste, dolne pasmo przy/pod linia bazowa pelne).
-   - Wykrywa „nastawienia na pracownika” nawet wtedy, gdy znak „ styka sie pikselem z litera 'n',
-     zachowuje obsluge cytatow przenoszonych miedzy wierszami (np. „niepewnego marketingu”
-     na str. 71) i eliminuje falszywe trafienia na literach (w tym na 'd' w 'dotyczące').
-2. Zachowane wszystkie wczesniejsze poprawki (korekta j->i rozwiazanje->rozwiązanie,
-   wyrownana czcionka naglowkow skosnych w EPUB, korekta Zródio->Źródło, ranking
-   czestosci slownika PL, 300 DPI dla przypisow i tabel, heurystyka Calibre, EPUB 3/2).
+Pierwsze uruchomienie
 
-JAK PRZETESTOWAC STRONE 154:
-- Rozpakuj OCR_Windows_Pelny_Pakiet_v18.zip do katalogu roboczego z nadpisaniem plikow.
-- Usun folder "test_ryzen_str_154_robocze" (albo "test_cpu_str_154_robocze"), zeby OCR
-  przeliczyl strone 154 od nowa z obrazu PDF.
-- Uruchom test strony 154 i sprawdz przypis 16: powinno pojawic sie dokladne
-  „nastawienia na pracownika” bez blednego cudzyslowu przed "dotyczące".
+1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR19.
+   Zachowaj katalogi tests i slownik_pl. Zainstaluj Python 3.12 x64
+   z programem uruchamiającym py. Obsługiwany jest też Python 3.11.
+2. Przeciągnij PDF na START_OCR_AUTO.bat. Możesz też uruchomić skrypt
+   bez argumentu i wybrać plik z folderu programu. Przy kilku plikach
+   podaj numer. Enter zatwierdza wartość w nawiasach.
+3. Wybierz położenie przypisów i tryb rozpoznawania. Zacznij od testu
+   jednej strony, sprawdź tekst i ilustracje, potem wybierz całą książkę.
+   Przerwanie klawiszami Ctrl+C pozostawia ukończone strony do wznowienia.
+4. Pierwsze przygotowanie danego środowiska, instalacja zależności
+   i pobranie brakujących modeli wymagają internetu oraz miejsca na dysku.
+   Test modelu na krótkiej stronie po polsku używa czcionki Arial.
+   Brak dostępu do źródła modeli może zatrzymać instalację.
+
+Tryby i narzędzia
+
+- START_OCR_AUTO.bat proponuje tryb na podstawie wykrytego sprzętu.
+- START_OCR_RYZEN1700.bat proponuje cpu, czyli PP-OCR na procesorze.
+- START_OCR_RTX3060Ti.bat proponuje vl. Tryby turbo (PP-OCR) i vl
+  (PaddleOCR-VL) wymagają zgodnego GPU NVIDIA i sterownika CUDA.
+  Skrypt przygotowuje środowisko GPU dla cu126. Sprawdź numer i nazwę
+  karty w komunikacie programu. W razie problemów wybierz cpu.
+- POPRAW_SLOWNIKIEM.bat przyjmuje Markdown w UTF-8. Tworzy osobny wynik
+  z końcówką _popr lub _popr_koniec. Zachowaj znaczniki przypisów
+  w komentarzach, dzięki nim program odtwarza ich pozycję w tekście.
+- POBIERZ_SLOWNIKI.bat uzupełnia brakujące słowniki SJP i Hunspell.
+  Lokalna korekta działa z dołączoną parą pl_PL i własnymi hasłami.
+  W slownik_pl\wlasny_slownik.txt wpisuj po jednym haśle w wierszu.
+- AKTUALIZUJ_OCR.bat odbudowuje używane środowiska z wersji zależności
+  zadeklarowanych w paczce. Nową wersję samego skryptu pobierz z GitHub.
+  Wskaźniki w .ocr-env zmieniają się dopiero po udanych testach.
+  Poprzedni wskaźnik ma końcówkę .previous.json. Do przywrócenia
+  zachowaj także jego katalog i zgodne pliki requirements.
+
+Wyniki i wznowienie
+
+Obok PDF powstają Markdown, HTML do wydruku A5 i EPUB 3 z nawigacją
+oraz NCX. Dla zakresu krótszego niż książka nazwa zawiera _str_OD-DO.
+Z HTML można zrobić PDF za pomocą funkcji drukowania przeglądarki.
+Przy ponownym zapisie wcześniejsze wyniki trafiają do podkatalogu
+historia w katalogu <nazwa>_robocze. Zapis każdego pliku jest atomowy.
+Po zaniku zasilania sprawdź komplet trzech wyników i kopie w historii.
+Plik .<nazwa>.md.lock usuwaj tylko po upewnieniu się, że nie trwa zapis.
+
+Uruchom ponownie to samo zadanie, aby pominąć już odczytane strony.
+Program porównuje zawartość PDF, profil, wersje i sumy kontrolne.
+Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V19 nie odtworzy
+tekstu utraconego wcześniej w v18. Sięgnij wówczas do źródłowego PDF.
+
+Katalogi *_robocze zawierają teksty stron, historię oraz obrazy VL.
+Sprawdź rozmiar we Właściwościach w Eksploratorze. Usunięcie katalogu
+po zakończeniu pracy usuwa kopie i możliwość wznowienia. Zachowaj
+katalog img wraz ze ścieżkami względnymi, jeśli korzystasz z ilustracji
+w Markdownie. Gotowe HTML i EPUB mają własne kopie zasobów.
+Nie udostępniaj katalogów roboczych ani logów zawierających ścieżki
+bez sprawdzenia, czy nie ujawniają danych z książki.
+
+Wiersz poleceń
+
+W przykładach użyj python.exe z właściwego środowiska podanego przez BAT.
+Dla własnej instalacji CPU użyj py -3.12 -m venv .venv i zainstaluj
+w niej python -m pip install -r requirements_cpu.txt.
+
+python ocr_silnik.py --run "Książka.pdf" --mode cpu --threads 4
+python ocr_silnik.py --run "Książka.pdf" --start 2 --end 5 -o "Wynik.md"
+python ocr_silnik.py --run "Książka.pdf" --mode turbo --gpu-index 0
+python ocr_silnik.py --fix-file "Tekst.md" --footnotes end --title "Tytuł" --author "Autor"
+python ocr_silnik.py --fix-file "Tekst.md" --no-dict --no-heuristics
+python ocr_silnik.py --help
+
+--refresh wymusza odczyt. Po ręcznej podmianie wag zmień wartość
+--model-revision, np. --model-revision moje-wagi-2. BAT nadaje ją
+według identyfikatora instalacji. Kody wyjścia inne niż 0 oznaczają
+błąd lub przerwanie. Ustaw OCR_NO_PAUSE=1 dla pracy wsadowej.
+
+Kontrola jakości
+
+Sprawdź na skanie ostrzeżenia, tabele, ilustracje, kolumny oraz przypisy.
+Nie każda kreska jest granicą przypisu i nie każdy dywiz dzieli wyraz.
+Raport napraw i instrukcja testów znajdują się w docs\POPRAWKI-v19.md.

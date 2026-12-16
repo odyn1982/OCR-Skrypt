@@ -1,0 +1,997 @@
+[
+  {
+    "id": "H01",
+    "proba": "Korekta kontekstowa i reguła dokładna.",
+    "zaobserwowano": "Wiem, że już jest lepiej.",
+    "cel": "Wiem, że już jest lepiej.",
+    "zgodne": true
+  },
+  {
+    "id": "H02",
+    "proba": "Rozpoznaj etykietę oraz parę cudzysłowów przed korektą spacji.",
+    "zaobserwowano": "Źródło: „Tekst”",
+    "cel": "Źródło: „Tekst”",
+    "zgodne": true
+  },
+  {
+    "id": "H03",
+    "proba": "Zachowaj przyimek.",
+    "zaobserwowano": "Został, ze względu na stan drogi.",
+    "cel": "Został, ze względu na stan drogi.",
+    "zgodne": true
+  },
+  {
+    "id": "H04",
+    "proba": "Chroń zawartość kodu.",
+    "zaobserwowano": "<code>tepiej</code>",
+    "cel": "<code>tepiej</code>",
+    "zgodne": true
+  },
+  {
+    "id": "H05",
+    "proba": "Popraw tylko widoczną etykietę odsyłacza.",
+    "zaobserwowano": "[lepiej](https://domena.pl/tepiej)",
+    "cel": "[lepiej](https://domena.pl/tepiej)",
+    "zgodne": true
+  },
+  {
+    "id": "H06",
+    "proba": "Zachowaj separator tabeli Markdown.",
+    "zaobserwowano": "| --- | :---: |",
+    "cel": "| --- | :---: |",
+    "zgodne": true
+  },
+  {
+    "id": "D01",
+    "proba": "Sprawdź jednocześnie j→i, a→ą, wyjątek, skrót i akronim.",
+    "zaobserwowano": "rozwiązanie lepiej IBM dr",
+    "cel": "rozwiązanie lepiej IBM dr",
+    "zgodne": true
+  },
+  {
+    "id": "D02",
+    "proba": "Sprawdź pełną chronioną nazwę przed usuwaniem akcentów.",
+    "zaobserwowano": "Hydro-Québec",
+    "cel": "Hydro-Québec",
+    "zgodne": true
+  },
+  {
+    "id": "D03",
+    "proba": "Sprawdź całe hasło z apostrofem przed korektą jego części.",
+    "zaobserwowano": "Boole'a",
+    "cel": "Boole'a",
+    "zgodne": true
+  },
+  {
+    "id": "D04",
+    "proba": "Korektor słownikowy także musi omijać kod.",
+    "zaobserwowano": "<code>tepiej</code>",
+    "cel": "<code>tepiej</code>",
+    "zgodne": true
+  },
+  {
+    "id": "D05",
+    "proba": "Porównuj wynik ostatniej strony. Zlicz wszystkie surowe strony wybranego zakresu, także te odczytane z pamięci podręcznej.",
+    "zaobserwowano": "lądu",
+    "cel": "lądu",
+    "zgodne": true
+  },
+  {
+    "id": "D06",
+    "proba": "Porównuj wynik ostatniej strony. Zlicz wszystkie surowe strony wybranego zakresu, także te odczytane z pamięci podręcznej.",
+    "zaobserwowano": "lądu",
+    "cel": "lądu",
+    "zgodne": true
+  },
+  {
+    "id": "F01",
+    "proba": "Jedyny pasujący przypis na stronie. Brak przypisu 6.",
+    "zaobserwowano": "demokratyzacji[16].",
+    "cel": "demokratyzacji[16].",
+    "zgodne": true
+  },
+  {
+    "id": "F02",
+    "proba": "Chroń numer tabeli, rok i odwołanie do strony.",
+    "zaobserwowano": "Tabela 6. 1965. s. 16.",
+    "cel": "Tabela 6. 1965. s. 16.",
+    "zgodne": true
+  },
+  {
+    "id": "F03",
+    "proba": "W próbce słowo bazowe to „oryginalne”. Rozważ l2 przed samą końcową cyfrą.",
+    "zaobserwowano": "oryginalne[12].",
+    "cel": "oryginalne[12].",
+    "zgodne": true
+  },
+  {
+    "id": "F04",
+    "proba": "W próbce słowo bazowe to „oryginalne”. Rozważ I2 przed samą końcową cyfrą.",
+    "zaobserwowano": "oryginalne[12].",
+    "cel": "oryginalne[12].",
+    "zgodne": true
+  },
+  {
+    "id": "F05",
+    "proba": "Wczytaj jeden gotowy plik MD. Zachowaj oba fragmenty tekstu we właściwej kolejności, obie noty i odsyłacze w obu kierunkach.",
+    "zaobserwowano": {
+      "bodyFragments": [
+        "Pierwszy tekst",
+        "Drugi tekst"
+      ],
+      "linked": 2,
+      "notes": 2,
+      "returns": 2
+    },
+    "cel": {
+      "bodyFragments": [
+        "Pierwszy tekst",
+        "Drugi tekst"
+      ],
+      "linked": 2,
+      "notes": 2,
+      "returns": 2
+    },
+    "zgodne": true
+  },
+  {
+    "id": "F06",
+    "proba": "Wczytaj jeden gotowy plik MD. Zachowaj oba fragmenty tekstu we właściwej kolejności, obie noty i odsyłacze w obu kierunkach.",
+    "zaobserwowano": {
+      "bodyFragments": [
+        "Pierwszy tekst",
+        "Drugi tekst"
+      ],
+      "linked": 2,
+      "notes": 2,
+      "returns": 2
+    },
+    "cel": {
+      "bodyFragments": [
+        "Pierwszy tekst",
+        "Drugi tekst"
+      ],
+      "linked": 2,
+      "notes": 2,
+      "returns": 2
+    },
+    "zgodne": true
+  },
+  {
+    "id": "S01",
+    "proba": "Treść przypisu poniżej 95% wysokości strony ma pozostać.",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "S02",
+    "proba": "Nie usuwaj tytułu na podstawie samego położenia i wersalików.",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "S03",
+    "proba": "Zachowaj dywiz w złożeniu.",
+    "zaobserwowano": [
+      "biało-czerwony"
+    ],
+    "cel": [
+      "biało-czerwony"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "S04",
+    "proba": "Połącz fragmenty wyrazu podzielonego między strony.",
+    "zaobserwowano": [
+      "rozwiązanie"
+    ],
+    "cel": [
+      "rozwiązanie"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "T01",
+    "proba": "Porównuj równoważne drzewo HTML i twarde spacje.",
+    "zaobserwowano": "<p class=\"dash-item\"><span class=\"dash-mark\">–</span>Idę w&#160;las i&#160;w&#160;góry.</p>",
+    "cel": "<p class=\"dash-item\"><span class=\"dash-mark\">–</span>Idę w&#160;las i&#160;w&#160;góry.</p>",
+    "zgodne": true
+  },
+  {
+    "id": "Q01",
+    "proba": "Sprawdza tylko wstawienie znaku w znanej pozycji. Detekcja na obrazie wymaga oddzielnej próby.",
+    "zaobserwowano": "„nastawienia na pracownika” dotyczące",
+    "cel": "„nastawienia na pracownika” dotyczące",
+    "zgodne": true
+  },
+  {
+    "id": "F07",
+    "proba": "Dwa indeksy 1 w jednej sekcji. Liczba linków zagnieżdżonych",
+    "zaobserwowano": 0,
+    "cel": 0,
+    "zgodne": true
+  },
+  {
+    "id": "F08",
+    "proba": "Blok mieszany HTML i surowy tekst. Zachowane numery",
+    "zaobserwowano": [
+      "1",
+      "2"
+    ],
+    "cel": [
+      "1",
+      "2"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "F09",
+    "proba": "Występują noty 16 i 6. Jedno dokładne odwołanie do 6",
+    "zaobserwowano": [
+      "6"
+    ],
+    "cel": [
+      "6"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "F10",
+    "proba": "Powtórne przetworzenie prostej sekcji końcowej",
+    "zaobserwowano": [
+      true,
+      1
+    ],
+    "cel": [
+      true,
+      1
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "S05",
+    "proba": "Dwie kolumny. Oczekiwany porządek A, B, C, D przy czytaniu kolumnami",
+    "zaobserwowano": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "cel": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "S06",
+    "proba": "Pusta strona pomiędzy dwoma urywkami",
+    "zaobserwowano": [
+      "opis",
+      "",
+      "dalszy"
+    ],
+    "cel": [
+      "opis",
+      "",
+      "dalszy"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "S07",
+    "proba": "Dywiz w komórce",
+    "zaobserwowano": [
+      "biało-czerwony"
+    ],
+    "cel": [
+      "biało-czerwony"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "H07",
+    "proba": "Zachowanie listy Markdown przy korekcie tekstu",
+    "zaobserwowano": "- element",
+    "cel": "- element",
+    "zgodne": true
+  },
+  {
+    "id": "H08",
+    "proba": "Zachowanie dosłownej treści w bloku kodu Markdown",
+    "zaobserwowano": "~~~\ntepiej  jest\n~~~",
+    "cel": "~~~\ntepiej  jest\n~~~",
+    "zgodne": true
+  },
+  {
+    "id": "H09",
+    "proba": "Nienaruszony odstęp wymuszający złamanie wiersza w Markdown",
+    "zaobserwowano": "Wers  \nDrugi",
+    "cel": "Wers  \nDrugi",
+    "zgodne": true
+  },
+  {
+    "id": "Q02",
+    "proba": "Podwójny przecinek tuż przy słowie, tylko funkcja wstawiania",
+    "zaobserwowano": "„tekst”",
+    "cel": "„tekst”",
+    "zgodne": true
+  },
+  {
+    "id": "D07",
+    "proba": "Liczba wierszy danych DIC a deklaracja w pierwszym wierszu",
+    "zaobserwowano": 348901,
+    "cel": 348901,
+    "zgodne": true
+  },
+  {
+    "id": "D08",
+    "proba": "Próba pobrania brakującego SJP przy ładowaniu lokalnym, bez wywołania sieci",
+    "zaobserwowano": 0,
+    "cel": 0,
+    "zgodne": true
+  },
+  {
+    "id": "D09",
+    "proba": "Faktyczna aktywacja lokalnej pary Hunspell",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "D10",
+    "proba": "Liczba unikalnych haseł w komunikacie o słowniku własnym",
+    "zaobserwowano": 394,
+    "cel": 394,
+    "zgodne": true
+  },
+  {
+    "id": "D11",
+    "proba": "Własne hasła zmienione w teście z dostarczonym Hunspellem, bez SJP",
+    "zaobserwowano": [],
+    "cel": [],
+    "zgodne": true
+  },
+  {
+    "id": "D12",
+    "proba": "Słownik z repozytorium i korekta jednego przykładu z instrukcji",
+    "zaobserwowano": "rozwiązanie",
+    "cel": "rozwiązanie",
+    "zgodne": true
+  },
+  {
+    "id": "V01",
+    "proba": "Izolowany piksel i bliska kropka",
+    "zaobserwowano": [
+      255,
+      0
+    ],
+    "cel": [
+      255,
+      0
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "V02",
+    "proba": "Sztuczna siatka 3 × 3, dwa scalenia",
+    "zaobserwowano": [
+      [
+        3,
+        3,
+        7,
+        [
+          [
+            0,
+            0,
+            1,
+            2
+          ],
+          [
+            1,
+            2,
+            2,
+            1
+          ]
+        ]
+      ]
+    ],
+    "cel": [
+      [
+        3,
+        3,
+        7,
+        [
+          [
+            0,
+            0,
+            1,
+            2
+          ],
+          [
+            1,
+            2,
+            2,
+            1
+          ]
+        ]
+      ]
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "V03",
+    "proba": "Ta sama tabela po obrocie o 5 stopni, wymiary siatki",
+    "zaobserwowano": [
+      [
+        3,
+        3
+      ]
+    ],
+    "cel": [
+      [
+        3,
+        3
+      ]
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "V04",
+    "proba": "Przekątna tl_br",
+    "zaobserwowano": "tl_br",
+    "cel": "tl_br",
+    "zgodne": true
+  },
+  {
+    "id": "V05",
+    "proba": "Przekątna bl_tr",
+    "zaobserwowano": "bl_tr",
+    "cel": "bl_tr",
+    "zgodne": true
+  },
+  {
+    "id": "V06",
+    "proba": "Kreska bez treści poniżej",
+    "zaobserwowano": 0,
+    "cel": 0,
+    "zgodne": true
+  },
+  {
+    "id": "V07",
+    "proba": "Kreska z treścią poniżej",
+    "zaobserwowano": 1,
+    "cel": 1,
+    "zgodne": true
+  },
+  {
+    "id": "V08",
+    "proba": "Pominięcie kreski zamaskowanej obszarem tabeli",
+    "zaobserwowano": 0,
+    "cel": 0,
+    "zgodne": true
+  },
+  {
+    "id": "V09",
+    "proba": "Dwie strzałki poza tabelą",
+    "zaobserwowano": [
+      "———→",
+      "↓"
+    ],
+    "cel": [
+      "———→",
+      "↓"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "V10",
+    "proba": "Lista współrzędnych wejściowych",
+    "zaobserwowano": [
+      [
+        31.0,
+        12.0,
+        48.0,
+        110.0,
+        "tekst"
+      ]
+    ],
+    "cel": [
+      [
+        31,
+        12,
+        48,
+        110,
+        "tekst"
+      ]
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "V11",
+    "proba": "Tablica NumPy w rec_polys, extract_lines_from_result",
+    "zaobserwowano": 1,
+    "cel": 1,
+    "zgodne": true
+  },
+  {
+    "id": "V12",
+    "proba": "Tablica NumPy w rec_polys, extract_lines_with_boxes",
+    "zaobserwowano": 1,
+    "cel": 1,
+    "zgodne": true
+  },
+  {
+    "id": "V13",
+    "proba": "Brak ramki. Czy przydzielono współrzędne bez oznaczenia braku danych?",
+    "zaobserwowano": false,
+    "cel": false,
+    "zgodne": true
+  },
+  {
+    "id": "Q03",
+    "proba": "Times New Roman 36 px, opadanie o 0 px na 800 px, ramka syntetyczna",
+    "zaobserwowano": "„nastawienia na pracownika” dotyczące",
+    "cel": "„nastawienia na pracownika” dotyczące",
+    "zgodne": true
+  },
+  {
+    "id": "Q04",
+    "proba": "Times New Roman 36 px, opadanie o 6 px na 800 px, ramka syntetyczna",
+    "zaobserwowano": "„nastawienia na pracownika” dotyczące",
+    "cel": "„nastawienia na pracownika” dotyczące",
+    "zgodne": true
+  },
+  {
+    "id": "E01",
+    "proba": "Mimetype na początku, bez kompresji, kontrola CRC",
+    "zaobserwowano": [
+      "mimetype",
+      0,
+      "application/epub+zip",
+      null
+    ],
+    "cel": [
+      "mimetype",
+      0,
+      "application/epub+zip",
+      null
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "E02",
+    "proba": "Błędy składni plików XML w prostej książce",
+    "zaobserwowano": [],
+    "cel": [],
+    "zgodne": true
+  },
+  {
+    "id": "E03",
+    "proba": "Prawidłowe względne odsyłacze między sekcjami",
+    "zaobserwowano": [
+      true,
+      true
+    ],
+    "cel": [
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "E04",
+    "proba": "Deklaracja wersji pakietu z NCX",
+    "zaobserwowano": [
+      "3.0",
+      true
+    ],
+    "cel": [
+      "3.0",
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "E05",
+    "proba": "Odwołanie do ilustracji i poprawne bajty obrazu w EPUB",
+    "zaobserwowano": [
+      true,
+      true
+    ],
+    "cel": [
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "E06",
+    "proba": "Liczba pozycji nawigacji z trzech nagłówków",
+    "zaobserwowano": 3,
+    "cel": 3,
+    "zgodne": true
+  },
+  {
+    "id": "E07",
+    "proba": "Liczba sekcji przy znaku # w bloku kodu",
+    "zaobserwowano": 1,
+    "cel": 1,
+    "zgodne": true
+  },
+  {
+    "id": "E08",
+    "proba": "Czy po awaryjnej konwersji zachowano nagłówek XHTML?",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "E09",
+    "proba": "SVG obecne w XHTML oraz oznaczone w manifeście",
+    "zaobserwowano": [
+      true,
+      true
+    ],
+    "cel": [
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "E10",
+    "proba": "HTML do druku, format A5 i lokalny link",
+    "zaobserwowano": [
+      true,
+      true
+    ],
+    "cel": [
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J01",
+    "proba": "Pierwsze wykonanie. Liczba wywołań modelu i treść",
+    "zaobserwowano": [
+      1,
+      "Książka Alfa"
+    ],
+    "cel": [
+      1,
+      "Książka Alfa"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J02",
+    "proba": "Wznowienie bez zmian",
+    "zaobserwowano": [
+      0,
+      "Książka Alfa"
+    ],
+    "cel": [
+      0,
+      "Książka Alfa"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J03",
+    "proba": "Drugi PDF w tym samym katalogu testowym",
+    "zaobserwowano": [
+      1,
+      "Książka Beta"
+    ],
+    "cel": [
+      1,
+      "Książka Beta"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J04",
+    "proba": "Zmieniona zawartość PDF pod tą samą nazwą",
+    "zaobserwowano": [
+      1,
+      "Nowy tekst"
+    ],
+    "cel": [
+      1,
+      "Nowy tekst"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J05",
+    "proba": "Częściowy zapis po przerwaniu",
+    "zaobserwowano": [
+      1,
+      "Początek opisu"
+    ],
+    "cel": [
+      1,
+      "Początek opisu"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J06",
+    "proba": "Brak tekstu w pierwszym odczycie niepustej strony i ponowienie",
+    "zaobserwowano": [
+      1,
+      "Rozpoznana strona"
+    ],
+    "cel": [
+      1,
+      "Rozpoznana strona"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J07",
+    "proba": "Błędny zakres odrzucony przed publikacją",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "J08",
+    "proba": "Błędny zakres odrzucony przed publikacją",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "J09",
+    "proba": "Obcy domyślny autor w metadanych testowego PDF",
+    "zaobserwowano": null,
+    "cel": null,
+    "zgodne": true
+  },
+  {
+    "id": "J10",
+    "proba": "Pozostałość po poprzednim przebiegu VL",
+    "zaobserwowano": "Nowy tekst.",
+    "cel": "Nowy tekst.",
+    "zgodne": true
+  },
+  {
+    "id": "J11",
+    "proba": "Korekta po wyłączeniu słownika i reguł w CLI",
+    "zaobserwowano": "tepiej",
+    "cel": "tepiej",
+    "zgodne": true
+  },
+  {
+    "id": "J12",
+    "proba": "Drugi akapit w wynikowych MD, HTML i EPUB po pełnej ścieżce korekty",
+    "zaobserwowano": [
+      true,
+      true,
+      true
+    ],
+    "cel": [
+      true,
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "J13",
+    "proba": "Niezmieniona treść pliku wejściowego przy zwykłej korekcie",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P01",
+    "proba": "Ryzen, karta 4 GB",
+    "zaobserwowano": "GPU_LEGACY_USE_CPU",
+    "cel": "GPU_LEGACY_USE_CPU",
+    "zgodne": true
+  },
+  {
+    "id": "P02",
+    "proba": "Rekomendowana karta przy dwóch GPU",
+    "zaobserwowano": "RTX 3060 Ti",
+    "cel": "RTX 3060 Ti",
+    "zgodne": true
+  },
+  {
+    "id": "P03",
+    "proba": "Urządzenie wykonawcze zgodne z rekomendacją przy symulacji dwóch GPU",
+    "zaobserwowano": "gpu:1",
+    "cel": "gpu:1",
+    "zgodne": true
+  },
+  {
+    "id": "P04",
+    "proba": "Brak słownika przy korekcie. Zwykły powrót z main bez wyjątku",
+    "zaobserwowano": false,
+    "cel": false,
+    "zgodne": true
+  },
+  {
+    "id": "P05",
+    "proba": "Podwójne CR w zapisie próbnego BAT pod Windows",
+    "zaobserwowano": 0,
+    "cel": 0,
+    "zgodne": true
+  },
+  {
+    "id": "P06",
+    "proba": "POBIERZ_SLOWNIKI.bat bez silnika lub środowiska. Zwrócono błąd procesu",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P07",
+    "proba": "POPRAW_SLOWNIKIEM.bat bez silnika lub środowiska. Zwrócono błąd procesu",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P08",
+    "proba": "START_OCR_AUTO.bat bez silnika lub środowiska. Zwrócono błąd procesu",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P09",
+    "proba": "AKTUALIZUJ_OCR.bat bez silnika lub środowiska. Zwrócono błąd procesu",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "J14",
+    "proba": "Wynik pełnego przebiegu dwóch stron w kolejności",
+    "zaobserwowano": "Karta pierwsza.\n\nKarta druga.",
+    "cel": "Karta pierwsza.\n\nKarta druga.",
+    "zgodne": true
+  },
+  {
+    "id": "J15",
+    "proba": "Pozostawiono pełny dokument po przetworzeniu samej drugiej strony z tą samą nazwą wyjścia",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "J16",
+    "proba": "Przy identycznych ścieżkach źródła i wyjścia zawartość próbnego PDF pozostała bez zmian",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "J17",
+    "proba": "Awaryjny odczyt na CPU z prawdziwym urządzeniem i stanem",
+    "zaobserwowano": [
+      [
+        "gpu:1",
+        "cpu"
+      ],
+      "cpu",
+      "fallback"
+    ],
+    "cel": [
+      [
+        "gpu:1",
+        "cpu"
+      ],
+      "cpu",
+      "fallback"
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "P10",
+    "proba": "Niepełny odczyt danych GPU, drugie zapytanie do symulowanego nvidia-smi",
+    "zaobserwowano": [
+      "NVIDIA GeForce RTX 3060 Ti",
+      8.0
+    ],
+    "cel": [
+      "NVIDIA GeForce RTX 3060 Ti",
+      8.0
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "P11",
+    "proba": "Zakaz cichej utraty wybranej karty",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P12",
+    "proba": "Zakaz cichej utraty wybranej karty",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "P13",
+    "proba": "Wywołanie funkcji zwolnienia cache CUDA w symulacji",
+    "zaobserwowano": [
+      true
+    ],
+    "cel": [
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "D13",
+    "proba": "Przyjęcie maleńkiego pliku SJP, którego później nie załaduje korektor",
+    "zaobserwowano": false,
+    "cel": false,
+    "zgodne": true
+  },
+  {
+    "id": "D14",
+    "proba": "Czy kontrola rozmiaru uznała nieprawidłową parę słowników za gotową?",
+    "zaobserwowano": false,
+    "cel": false,
+    "zgodne": true
+  },
+  {
+    "id": "D15",
+    "proba": "Funkcja zbiorczego pobierania sygnalizuje błąd wywołującemu przy braku obu źródeł",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "V14",
+    "proba": "Dwa przebiegi OCR komórki z ukośną linią, SVG i obie etykiety",
+    "zaobserwowano": [
+      2,
+      true,
+      true,
+      true
+    ],
+    "cel": [
+      2,
+      true,
+      true,
+      true
+    ],
+    "zgodne": true
+  },
+  {
+    "id": "S08",
+    "proba": "Zachowanie poprawnego numeru przypisu 100 w składzie",
+    "zaobserwowano": true,
+    "cel": true,
+    "zgodne": true
+  },
+  {
+    "id": "H10",
+    "proba": "Usunięcie przypadkowego dywizu przed wyrazem jest",
+    "zaobserwowano": "natomiast jest",
+    "cel": "natomiast jest",
+    "zgodne": true
+  },
+  {
+    "id": "D16",
+    "proba": "Przywrócenie początkowej wielkiej litery",
+    "zaobserwowano": "Łąka",
+    "cel": "Łąka",
+    "zgodne": true
+  }
+]

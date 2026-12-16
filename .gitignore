@@ -1,0 +1,12 @@
+.ocr-env/
+.venv*/
+__pycache__/
+*.pyc
+*_robocze/
+*_OCR_CPU.*
+*_OCR_Turbo.*
+*_OCR_VL.*
+*.pdf
+slownik_pl/odm.txt
+*.lock
+*.tmp

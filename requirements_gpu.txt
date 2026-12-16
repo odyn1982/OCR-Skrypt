@@ -1,5 +1,8 @@
-paddleocr[doc-parser]
-pypdfium2
-opencv-python-headless
-markdown
-spylls
+Markdown==3.11.4
+spylls==0.1.7
+Pillow==13.0.0
+pypdfium2==5.15.2
+opencv-contrib-python==4.10.0.84
+numpy==2.3.5
+paddlex[ocr-core]==3.8.0
+paddleocr[doc-parser]==3.8.0

@@ -1,19 +1,13 @@
-"""
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v18 (prostowanie pochylenia wiersza + profil kolumnowy dla „ w przypisach 300 DPI i cytatach + slowniki + EPUB 3/2):
-  - Auto-detekcja sprzetu (--probe-bat)
-  - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
-      * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
-      * tryb "turbo" : szybki PP-OCR na GPU + detekcja tabel OpenCV
-  - Komputer z Ryzen 7 1700 + GTX 1050 Ti 4 GB (lub samo CPU):
-      * tryb "cpu"   : PP-OCR na CPU (oneDNN=OFF) + detekcja i rekonstrukcja tabel OpenCV
-  - Poprawiony, w pelni zgodny eksport EPUB 3.0 + EPUB 2 (dcterms:modified + toc.ncx + walidacja XHTML)
+"""OCR-Skrypt v19. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
+import sys
+import tempfile
+import warnings
+from urllib.parse import unquote
+from contextlib import closing
 
-Wynik zapisuje jednoczesnie jako:
-  1) .md   - czysty tekst Markdown z tabelami
-  2) .html - sformatowany A5 (otworz w Edge/Chrome -> Ctrl+P -> Zapisz jako PDF)
-  3) .epub - gotowy e-book (Kindle Oasis / Calibre / SumatraPDF / Adobe Digital Editions / tablet)
-"""
-
+import ocr_export
+import ocr_text
+from ocr_storage import Checkpoints, atomic, check_paths, digest, publication
 import argparse
 import ctypes
 import gc
@@ -31,6 +25,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+# PaddleX zmienia tę zmienną przy imporcie. Klucz opisuje żądany profil sesji.
+PIR_AT_STARTUP = os.environ.get("FLAGS_enable_pir_api", "default")
 
 
 # ==============================================================================
@@ -144,13 +141,14 @@ def detect_nvidia_gpus() -> list[dict]:
                 if len(parts) >= 3:
                     name = parts[0]
                     vram_mb = float(parts[1]) if re.match(r"^\d+(\.\d+)?$", parts[1]) else 0.0
-                    cc = float(parts[2]) if re.match(r"^\d+(\.\d+)?$", parts[2]) else infer_cc_from_name(name)
+                    measured = bool(re.fullmatch(r"\d+(?:\.\d+)?", parts[2]))
+                    cc = float(parts[2]) if measured else infer_cc_from_name(name)
                     drv = parts[3] if len(parts) >= 4 else ""
-                    gpus.append(dict(name=name, vram_gb=vram_mb / 1024.0, cc=cc, driver=drv))
+                    gpus.append(dict(index=len(gpus), name=name, vram_gb=vram_mb / 1024, cc=cc, driver=drv, estimated=not measured))
             if gpus:
                 return gpus
-    except Exception:
-        pass
+    except Exception as exc:
+        warnings.warn(f"Niepełne dane NVIDIA: {exc}")
 
     try:
         res = subprocess.run(
@@ -165,9 +163,9 @@ def detect_nvidia_gpus() -> list[dict]:
                 if len(parts) >= 2:
                     name = parts[0]
                     vram_mb = float(parts[1]) if re.match(r"^\d+(\.\d+)?$", parts[1]) else 0.0
-                    gpus.append(dict(name=name, vram_gb=vram_mb / 1024.0, cc=infer_cc_from_name(name), driver=""))
-    except Exception:
-        pass
+                    gpus.append(dict(index=len(gpus), name=name, vram_gb=vram_mb / 1024, cc=infer_cc_from_name(name), driver="", estimated=True))
+    except Exception as exc:
+        warnings.warn(f"Nie udało się odczytać danych NVIDIA: {exc}")
 
     return gpus
 
@@ -188,12 +186,9 @@ def classify_hardware(cpu_name: str, threads: int, ram_gb: float, gpus: list[dic
 
     if best_gpu and best_gpu["cc"] >= 7.0 and best_gpu["vram_gb"] >= 6.5:
         profile = "GPU_VL"
-        title = "PaddleOCR-VL na GPU (MAX JAKOŚĆ)"
-        reason = (
-            f"Wykryta karta {best_gpu['name']} ({best_gpu['vram_gb']:.1f} GB VRAM, Compute Capability {best_gpu['cc']:.1f}) "
-            "obsługuje sprzętowo model wizyjno-językowy PaddleOCR-VL (rdzenie Tensor, >= 6.5 GB VRAM).\n"
-            "Ten tryb najlepiej odtwarza z kontekstu urwane polskie litery 'ł' i 't' oraz tabele."
-        )
+        title = "PaddleOCR-VL na GPU"
+        reason = (f"Kandydat: {best_gpu['name']}, VRAM {best_gpu['vram_gb']:.1f} GB, "
+                  f"CC {best_gpu['cc']:.1f}. Wymagany test modelu na wybranym urządzeniu.")
     elif best_gpu:
         profile = "GPU_LEGACY_USE_CPU"
         title = f"PP-OCR na CPU ({rec_threads} wątków — szybki, stabilny, z rekonstrukcją tabel)"
@@ -228,6 +223,8 @@ def classify_hardware(cpu_name: str, threads: int, ram_gb: float, gpus: list[dic
 
 
 def run_probe_and_write_bat(bat_out: Path) -> None:
+    if bat_out.suffix.lower() != ".bat" or bat_out.is_symlink():
+        raise ValueError("Profil sprzętu można zapisać tylko w osobnym pliku BAT.")
     cpu_name, threads = get_cpu_info()
     ram_gb = get_ram_gb()
     gpus = detect_nvidia_gpus()
@@ -253,8 +250,9 @@ def run_probe_and_write_bat(bat_out: Path) -> None:
     bat_lines = [
         f'set "HW_PROFILE={info["profile"]}"',
         f'set "HW_THREADS={info["threads"]}"',
+        f'set "HW_GPU={(info["best_gpu"] or {}).get("index", 0)}"',
     ]
-    bat_out.write_text("\r\n".join(bat_lines) + "\r\n", encoding="ascii")
+    atomic(bat_out, ("\r\n".join(bat_lines) + "\r\n").encode("ascii"))
 
 
 # ==============================================================================
@@ -338,11 +336,11 @@ def md_to_html_body(md_text: str) -> str:
         extensions=["tables", "fenced_code", "sane_lists"],
         output_format="xhtml",
     )
-    return apply_polish_html_typography(sanitize_xhtml_fragment(raw))
+    return apply_polish_html_typography(ocr_export.clean_html(raw))
 
 
-def save_printable_html(md_text: str, dst_html: Path, title: str) -> None:
-    body = md_to_html_body(md_text)
+def save_printable_html(md_text: str, dst_html: Path, title: str, asset_root=None) -> None:
+    body = ocr_export.images(md_to_html_body(md_text), asset_root or dst_html.parent)
     doc = f"""<!DOCTYPE html>
 <html lang="pl">
 <head>
@@ -483,41 +481,14 @@ def build_valid_xhtml_doc(sec_title: str, sec_md: str) -> str:
         f"<body>\n{body_xhtml}\n</body>\n"
         "</html>\n"
     )
-    try:
-        ET.fromstring(xhtml_doc.encode("utf-8"))
-        return xhtml_doc
-    except ET.ParseError:
-        # Bezpieczny fallback gdyby OCR zwrocil niepoprawny surowy znacznik HTML
-        safe_paras = "\n".join(
-            f"<p>{html.escape(chunk.strip())}</p>"
-            for chunk in re.split(r"\n\s*\n", sec_md)
-            if chunk.strip()
-        )
-        return (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<!DOCTYPE html>\n'
-            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="pl" lang="pl">\n'
-            "<head>\n"
-            f"  <title>{html.escape(sec_title)}</title>\n"
-            '  <link rel="stylesheet" type="text/css" href="style.css"/>\n'
-            "</head>\n"
-            f"<body>\n{safe_paras}\n</body>\n"
-            "</html>\n"
-        )
+    ET.fromstring(xhtml_doc.encode("utf-8"))
+    return xhtml_doc
 
 
-def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> None:
-    """
-    Zapisuje w pelni poprawny EPUB 3.0 zgodny wstecznie z EPUB 2:
-      - nieskompresowany mimetype jako pierwszy wpis archiwum
-      - wymagany znacznik <meta property="dcterms:modified"> w content.opf
-      - OEBPS/nav.xhtml (EPUB 3) ORAZ OEBPS/toc.ncx + <spine toc="ncx"> (EPUB 2 / Kindle / Windows)
-      - walidacja XML kazdego pliku .xhtml
-    """
-    raw_sections = re.split(r"(?m)^(?=#{1,2}\s+)", md_text.strip())
-    sections = [s.strip() for s in raw_sections if s.strip()]
-    if not sections:
-        sections = [md_text.strip() or "(brak tekstu)"]
+def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "", asset_root=None) -> None:
+    sections = ocr_export.split_sections(md_text, title)
+    navigation, ncx_tree, toc_depth = ocr_export.navigation(sections)
+    known_images = set()
 
     book_id = f"urn:uuid:{uuid.uuid4()}"
     modified_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -576,19 +547,14 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
             '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
         ]
         spine_items = []
-        nav_links = []
-        ncx_points = []
 
         # Najpierw wygeneruj wszystkie sekcje XHTML w pamieci i zmapuj kotwice id="fn-..." / id="fnref-..."
         rendered_secs: list[tuple[int, str, str, str]] = []
         anchor_to_file: dict[str, str] = {}
-        for idx, sec_md in enumerate(sections, start=1):
-            first_line = sec_md.splitlines()[0].lstrip("#").strip() if sec_md.splitlines() else f"Część {idx}"
-            sec_title = first_line[:90] or f"Część {idx}"
+        for idx, (_, sec_title, sec_md) in enumerate(sections, start=1):
             fname = f"sec_{idx:04d}.xhtml"
-            xhtml_doc = build_valid_xhtml_doc(sec_title, sec_md)
-            # Usun szerokie inline min-width w naglowkach skosnych, aby tabele w EPUB nie wylewaly sie na druga strone
-            xhtml_doc = re.sub(r'(<th\s+class="diag-cell[^"]*")\s+style="min-width:[^"]*"', r'\1', xhtml_doc)
+            xhtml_doc = ocr_export.images(build_valid_xhtml_doc(sec_title, sec_md),
+                                           asset_root or dst_epub.parent, zf, manifest_items, known_images)
             # Dodaj atrybuty EPUB 3 (noteref / footnote) dla czystego okna popup w Calibre / Kindle / Apple Books
             xhtml_doc = re.sub(r'(<a\s+class="fn-ref")(?![^>]*epub:type)', r'\1 epub:type="noteref"', xhtml_doc)
             xhtml_doc = re.sub(r'(<(?:aside|p)\s+class="footnote(?:-body)?")(?![^>]*epub:type)', r'\1 epub:type="footnote"', xhtml_doc)
@@ -612,15 +578,9 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
                     xhtml_doc,
                 )
             zf.writestr(f"OEBPS/{fname}", xhtml_doc.encode("utf-8"))
-            manifest_items.append(f'    <item id="s{idx:04d}" href="{fname}" media-type="application/xhtml+xml"/>')
+            props = ' properties="svg"' if '<svg' in xhtml_doc else ''
+            manifest_items.append(f'    <item id="s{idx:04d}" href="{fname}" media-type="application/xhtml+xml"{props}/>')
             spine_items.append(f'    <itemref idref="s{idx:04d}"/>')
-            nav_links.append(f'      <li><a href="{fname}">{html.escape(sec_title)}</a></li>')
-            ncx_points.append(
-                f'    <navPoint id="navPoint-{idx}" playOrder="{idx}">\n'
-                f"      <navLabel><text>{html.escape(sec_title)}</text></navLabel>\n"
-                f'      <content src="{fname}"/>\n'
-                "    </navPoint>"
-            )
 
         # 3. OEBPS/nav.xhtml (EPUB 3)
         nav_xhtml = (
@@ -635,7 +595,7 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
             '  <nav epub:type="toc" id="toc">\n'
             "    <h1>Spis treści</h1>\n"
             "    <ol>\n"
-            + "\n".join(nav_links)
+            + navigation
             + "\n    </ol>\n"
             "  </nav>\n"
             "</body>\n"
@@ -649,13 +609,13 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
             '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
             "  <head>\n"
             f'    <meta name="dtb:uid" content="{book_id}"/>\n'
-            '    <meta name="dtb:depth" content="1"/>\n'
+            f'    <meta name="dtb:depth" content="{toc_depth}"/>\n'
             '    <meta name="dtb:totalPageCount" content="0"/>\n'
             '    <meta name="dtb:maxPageNumber" content="0"/>\n'
             "  </head>\n"
             f"  <docTitle><text>{html.escape(title)}</text></docTitle>\n"
             "  <navMap>\n"
-            + "\n".join(ncx_points)
+            + ncx_tree
             + "\n  </navMap>\n"
             "</ncx>\n"
         )
@@ -682,7 +642,7 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "") -> Non
             "</package>\n"
         )
         zf.writestr("OEBPS/content.opf", opf.encode("utf-8"))
-
+    ocr_export.validate(dst_epub)
 
 def format_eta(seconds: float) -> str:
     if seconds < 0 or not math.isfinite(seconds):
@@ -699,228 +659,16 @@ def format_eta(seconds: float) -> str:
 # 2B. ROZPOZNAWANIE ODNOSNIKOW PRZYPISOW (IND. GORNY) + PRZYPISY NA DOLE / NA KONCU
 # ==============================================================================
 
-def _parse_footnote_block(fn_block_md: str) -> list[tuple[str, str]]:
-    """
-    Wyciaga liste przypisow (numer, tresc_html_bez_numeru) z fragmentu przypisow.
-    Obsluguje format v9 (<li value="16"><aside class="footnote-body">...</aside>),
-    format v6-v8 (<p class="footnote"><sup>16</sup> ...</p>) oraz surowe akapity '16 ...'.
-    """
-    notes: list[tuple[str, str]] = []
-    # 0a) Format v10: <div class="fn-entry"...><span class="fn-num">16.</span> <aside class="footnote-body"...>TEKST</aside>...</div>
-    div_matches = re.findall(
-        r'<div\s+class="fn-entry[^"]*"[^>]*>(?:\s*<span\s+class="fn-num">(\d{1,3})\.?</span>)?\s*<aside\s+class="footnote-body"[^>]*>(.*?)</aside>.*?</div>',
-        fn_block_md,
-        flags=re.DOTALL,
-    )
-    if div_matches:
-        for num, body in div_matches:
-            notes.append((num.strip(), body.strip()))
-        return notes
-
-    # 0b) Format v9: <li value="16"><aside class="footnote-body"...>TEKST</aside>...</li>
-    li_matches = re.findall(
-        r'<li(?:\s+value="(\d{1,3})")?[^>]*>\s*<aside\s+class="footnote-body"[^>]*>(.*?)</aside>.*?</li>',
-        fn_block_md,
-        flags=re.DOTALL,
-    )
-    if li_matches:
-        for num, body in li_matches:
-            notes.append((num.strip(), body.strip()))
-        return notes
-
-    p_matches = re.findall(r'<p\s+class="footnote"[^>]*>(.*?)</p>', fn_block_md, flags=re.DOTALL)
-    if p_matches:
-        for inner in p_matches:
-            inner_clean = re.sub(r'\s*<a\s+class="fn-back"[^>]*>.*?</a>\s*$', "", inner.strip(), flags=re.DOTALL)
-            m = re.match(r'^(?:<a[^>]*>)?\s*<sup>\s*(\d{1,3})\s*</sup>\s*(?:</a>)?\s*(.+)$', inner_clean, flags=re.DOTALL)
-            if m:
-                notes.append((m.group(1), m.group(2).strip()))
-                continue
-            m2 = re.match(r'^(\d{1,3})\s+(.+)$', inner_clean, flags=re.DOTALL)
-            if m2:
-                notes.append((m2.group(1), m2.group(2).strip()))
-            else:
-                notes.append(("", inner_clean.strip()))
-        return notes
-
-    # 2) Surowe akapity Markdown (np. ze starszych plikow testowych przed v6)
-    for chunk in re.split(r"\n\s*\n", fn_block_md.strip()):
-        c = chunk.strip()
-        if not c:
-            continue
-        m = re.match(r"^(\d{1,3})\s+(.+)$", c, flags=re.DOTALL)
-        if m:
-            notes.append((m.group(1), html.escape(m.group(2).strip())))
-        else:
-            notes.append(("", html.escape(c)))
-    return notes
+_parse_footnote_block = ocr_text.parse_notes
+_strip_fn_links_idempotent = ocr_text.strip_links
 
 
-def _inject_callout_in_text(body_md: str, fn_num: str, uid: int) -> tuple[str, bool]:
-    """
-    Szuka odnosnika przypisu `fn_num` w tresci strony (poza tagami HTML/SVG)
-    i zamienia go na klikalny indeks gorny <a class="fn-ref" id="fnref-{uid}" href="#fn-{uid}"><sup>{fn_num}</sup></a>.
-    Obsluguje:
-      - dokladny numer przyklejony do slowa lub cudzyslowu/nawiasu (np. demokratyzacji16., myśleć"10.)
-      - juz sformatowany <sup>16</sup>
-      - zgubiona poczatkowa jedynke przez OCR w numerach 10-19 (np. demokratyzacji6. -> demokratyzacji<sup>16</sup>.)
-    """
-    link_html = f'<a class="fn-ref" id="fnref-{uid}" href="#fn-{uid}"><sup>{fn_num}</sup></a>'
-
-    # Podziel tekst na tagi HTML i zwykly tekst, zeby nigdy nie psuc atrybutow HTML/SVG
-    tokens = re.split(r"(<[^>]+>)", body_md)
-
-    def try_pass(pattern: re.Pattern, replace_group_idx: int) -> bool:
-        for i, tok in enumerate(tokens):
-            if not tok or tok.startswith("<"):
-                continue
-            # Pomin jesli token jest juz wewnatrz <a class="fn-ref">...</a>
-            if i > 0 and 'class="fn-ref"' in tokens[i - 1]:
-                continue
-            m = pattern.search(tok)
-            if m:
-                s, e = m.span(replace_group_idx)
-                tokens[i] = tok[:s] + link_html + tok[e:]
-                return True
-        return False
-
-    # Pass 0: juz istniejacy <sup>{fn_num}</sup> (nieopakowany w fn-ref)
-    pat_sup = re.compile(rf'(?<!fn-ref">)(<sup>\s*{re.escape(fn_num)}\s*</sup>)')
-    m0 = pat_sup.search(body_md)
-    if m0:
-        s, e = m0.span(1)
-        return body_md[:s] + link_html + body_md[e:], True
-
-    # Pass 1: dokladny numer fn_num przyklejony do slowa (>=3 litery) albo znaku zamkniecia (" ” » ' ))
-    pat_exact = re.compile(
-        rf'(?:[A-Za-z\u00C0-\u024F]{{3,}}|["”»\'\)\]])({re.escape(fn_num)})(?=[.,;:!?\)\]\s"\'”»]|$)'
-    )
-    if try_pass(pat_exact, 1):
-        return "".join(tokens), True
-
-    # Pass 2: zgubiona cienka jedynka na poczatku numeru 10..19 (np. demokratyzacji6. -> przypis 16)
-    if len(fn_num) == 2 and fn_num[0] == "1":
-        d2 = re.escape(fn_num[1])
-        # Wymagamy przyklejenia bez spacji do slowa (>=3 litery) lub cudzyslowu/nawiasu
-        # (nie rusza "Tabela 6.", "tab. 6.", "1965", "s. 16", "16 marca")
-        pat_drop1 = re.compile(
-            rf'(?:[A-Za-z\u00C0-\u024F]{{3,}}|["”»\'\)\]])({d2})(?=[.,;:!?\)\]\s"\'”»]|$)'
-        )
-        if try_pass(pat_drop1, 1):
-            return "".join(tokens), True
-
-        # Wariant gdy OCR odczytal '1' jako 'l' lub 'I' przed druga cyfra (np. oryginalnel2.)
-        pat_l_digit = re.compile(
-            rf'[A-Za-z\u00C0-\u024F]{{3,}}([lI]{d2})(?=[.,;:!?\)\]\s"\'”»]|$)'
-        )
-        if try_pass(pat_l_digit, 1):
-            return "".join(tokens), True
-
-    # Pass 3: dokladny numer oddzielony pojedyncza spacja po cudzyslowie/nawiasie (np. myśleć" 10.)
-    pat_quote_sp = re.compile(
-        rf'(?<=["”»\'\)])\s+({re.escape(fn_num)})(?=[.,;:!?\s]|$)'
-    )
-    if try_pass(pat_quote_sp, 1):
-        return "".join(tokens), True
-
-    return body_md, False
+def _inject_callout_in_text(body_md: str, fn_num: str, uid: int):
+    return ocr_text.inject(body_md, fn_num, uid)
 
 
-def _strip_fn_links_idempotent(md_text: str) -> str:
-    """Usuwa wielokrotne lub istniejace opakowania <a class="fn-ref"> i <a class="fn-back"> (idempotentne)."""
-    s = md_text
-    prev = None
-    while prev != s:
-        prev = s
-        s = re.sub(r'<a\s+class="fn-ref"[^>]*>(.*?)</a>', r'\1', s, flags=re.DOTALL)
-    s = re.sub(r'\s*<a\s+class="fn-back"[^>]*>.*?</a>', '', s, flags=re.DOTALL)
-    return s
-
-
-def process_document_footnotes(page_mds: list[str], footnotes_mode: str = "bottom") -> tuple[str, int]:
-    """
-    Przetwarza przypisy we wszystkich stronach dokumentu (w pelni idempotentnie):
-      1) W tresci kazdej strony wykrywa odnosniki przypisow (w tym naprawa zgubionej jedynki
-         np. demokratyzacji6. -> demokratyzacji<sup>16</sup>.) i zamienia je na pojedyncze klikalne lacza.
-      2) Kazdy przypis renderuje jako:
-           <li value="16"><aside class="footnote-body" id="fn-1">CZYSTY TEKST</aside> <a class="fn-back"...>↩</a></li>
-         Dzieki temu:
-           - w okienku popup (Calibre / Kindle / Apple Books) wyswietla sie TYLKO czysty tekst przypisu
-             bez powtorzonej liczby 16 i bez wciecia/strzalki powrotu,
-           - na stronie Przypisy (oraz w HTML/PDF) wyswietla sie pelna numerowana lista '16. Tekst ↩'.
-      3) footnotes_mode == 'bottom': przypisy zostaja u dolu strony pod kreska.
-         footnotes_mode == 'end': przypisy sa zebrane w sekcji '## Przypisy' na koncu pliku.
-    """
-    sep_re = re.compile(r'<hr\s+class="footnote-sep"\s*/?>', flags=re.IGNORECASE)
-    end_sec_re = re.compile(r'(?m)^##\s+Przypisy\s*$')
-    out_pages: list[str] = []
-    collected_endnotes: list[str] = []
-    uid_counter = 0
-    matched_refs = 0
-
-    for raw_page in page_mds:
-        page_md = _strip_fn_links_idempotent(raw_page)
-        if not page_md.strip():
-            continue
-
-        m_sep = sep_re.search(page_md)
-        m_end = None if m_sep else end_sec_re.search(page_md)
-        if not m_sep and not m_end:
-            out_pages.append(page_md.strip())
-            continue
-
-        if m_sep:
-            body_part = page_md[:m_sep.start()].rstrip()
-            fn_part = page_md[m_sep.end():].strip()
-        else:
-            body_part = page_md[:m_end.start()].rstrip()
-            fn_part = page_md[m_end.end():].strip()
-
-        notes = _parse_footnote_block(fn_part)
-        if not notes:
-            out_pages.append(page_md.strip())
-            continue
-
-        rendered_items: list[str] = []
-        for fn_num, fn_html in notes:
-            uid_counter += 1
-            uid = uid_counter
-            linked = False
-            if fn_num:
-                body_part, linked = _inject_callout_in_text(body_part, fn_num, uid)
-                if linked:
-                    matched_refs += 1
-
-            back_link = (
-                f' <a class="fn-back" href="#fnref-{uid}" title="Powrót do tekstu">&#8617;</a>'
-                if linked
-                else ""
-            )
-            if fn_num:
-                entry_html = (
-                    f'  <div class="fn-entry"><span class="fn-num">{html.escape(fn_num)}.</span> '
-                    f'<aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</div>'
-                )
-            else:
-                entry_html = (
-                    f'  <div class="fn-entry fn-unnumbered">'
-                    f'<aside class="footnote-body" id="fn-{uid}">{fn_html}</aside>{back_link}</div>'
-                )
-            rendered_items.append(entry_html)
-
-        if footnotes_mode == "end":
-            out_pages.append(body_part)
-            collected_endnotes.extend(rendered_items)
-        else:
-            fn_sec = '<section class="footnotes-sec">\n' + "\n".join(rendered_items) + "\n</section>"
-            out_pages.append(body_part + '\n\n<hr class="footnote-sep"/>\n\n' + fn_sec)
-
-    full_md = "\n\n".join(p for p in out_pages if p.strip())
-    if footnotes_mode == "end" and collected_endnotes:
-        end_sec = '<section class="footnotes-sec">\n' + "\n".join(collected_endnotes) + "\n</section>"
-        full_md += "\n\n## Przypisy\n\n" + end_sec
-    return full_md + "\n", matched_refs
-
+def process_document_footnotes(page_mds: list[str], footnotes_mode="bottom"):
+    return ocr_text.footnotes(page_mds, footnotes_mode)
 
 
 
@@ -979,7 +727,6 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     s = re.sub(r"([,;\)])([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż„])", r"\1 \2", s)
 
     s = re.sub(r"(?<=[^\s|]) - (?=[^\s|])", " – ", s)
-    s = re.sub(r"(?m)^- (?=\S)", "– ", s)
 
     def _fix_stray_hyphen(m: re.Match) -> str:
         w1, w2 = m.group(1), m.group(2)
@@ -1018,43 +765,23 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     return s, changes
 
 
-def heuristic_cleanup_markdown(md_text: str, is_valid_word_fn=None) -> tuple[str, int]:
-    """
-    Przepuszcza dokument Markdown/XHTML przez przetwarzanie heurystyczne (jak w Calibre),
-    pomijajac wszystkie znaczniki HTML/SVG oraz wiersze separatorow tabel Markdown.
-    """
-    lines = md_text.splitlines(keepends=True)
-    out_lines: list[str] = []
-    changed_blocks = 0
+def heuristic_cleanup_markdown(md_text: str, is_valid_word_fn=None):
+    changes = 0
 
-    for line in lines:
-        if re.match(r"^\s*\|[\s:\-|]+\|\s*$", line):
-            out_lines.append(line)
-            continue
+    def cleanup(fragment):
+        nonlocal changes
+        result = []
+        for line in fragment.splitlines(keepends=True):
+            suffix = re.search(r'(?: {2,})?(?:\r?\n)?\Z', line)
+            value, changed = _heuristic_clean_text_chunk(line[:suffix.start()], is_valid_word_fn)
+            result.append(value + suffix[0])
+            changes += changed
+        return ''.join(result)
 
-        parts = re.split(r"(<[^>]+>)", line)
-        new_parts = []
-        line_changed = False
-        for idx_p, part in enumerate(parts):
-            if not part or part.startswith("<"):
-                new_parts.append(part)
-            elif idx_p == 0 and part.strip() == "" and len(parts) > 1 and parts[1].startswith("<"):
-                new_parts.append(part)
-            else:
-                cleaned, ch = _heuristic_clean_text_chunk(part, is_valid_word_fn=is_valid_word_fn)
-                if ch:
-                    line_changed = True
-                new_parts.append(cleaned)
-        if line_changed:
-            changed_blocks += 1
-        out_lines.append("".join(new_parts))
-
-    result = "".join(out_lines)
-    result = re.sub(r"\n{3,}", "\n\n", result)
-    return result, changed_blocks
+    return ocr_text.transform(md_text, cleanup), changes
 
 
-def unwrap_cross_page_paragraphs(pages: list[str]) -> list[str]:
+def unwrap_cross_page_paragraphs(pages: list[str], valid=None) -> list[str]:
     """
     Laczy akapity sztucznie przerwane granica strony (odpowiednik Calibre 'Unwrap lines'):
     jesli poprzednia strona konczy sie zwyklym tekstem bez znaku konca zdania (.!?:),
@@ -1067,11 +794,10 @@ def unwrap_cross_page_paragraphs(pages: list[str]) -> list[str]:
     merged: list[str] = [pages[0].strip()]
     for nxt_raw in pages[1:]:
         nxt = nxt_raw.strip()
-        if not nxt:
-            continue
         prev = merged[-1]
-        if not prev:
-            merged[-1] = nxt
+        if not nxt or not prev:
+            merged.append(nxt)
+            continue
             continue
 
         prev_blocks = [b for b in re.split(r"\n\s*\n", prev) if b.strip()]
@@ -1094,10 +820,7 @@ def unwrap_cross_page_paragraphs(pages: list[str]) -> list[str]:
         )
 
         if prev_is_plain and nxt_is_cont:
-            if last_b.endswith("-") and len(last_b) >= 2 and last_b[-2].isalpha():
-                joined_para = last_b[:-1] + first_b
-            else:
-                joined_para = last_b + " " + first_b
+            joined_para = ocr_text.join_word(last_b, first_b, valid)
             prev_blocks[-1] = joined_para
             combined = prev_blocks + nxt_blocks[1:]
             merged[-1] = "\n\n".join(combined)
@@ -1146,7 +869,48 @@ def preprocess_for_ocr(img_bgr):
 
     return cv2.cvtColor(cleaned, cv2.COLOR_GRAY2BGR)
 
-def detect_tables_with_cells(img_bgr) -> list[dict]:
+def grid_angle(img):
+    import cv2
+    import numpy as np
+    # Tylko przy silnych, zgodnych liniach siatki. Zostaw margines na obrót.
+    h, w = img.shape[:2]
+    edges = cv2.Canny(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), 60, 170)
+    segments = cv2.HoughLinesP(edges, 1, np.pi / 720, 65, minLineLength=max(50, w // 5), maxLineGap=8)
+    if segments is None or not segments.size:
+        return 0.0
+    angles = [((math.degrees(math.atan2(y2-y1, x2-x1)) + 45) % 90 - 45)
+              for x1, y1, x2, y2 in segments.reshape(-1, 4)]
+    angle = float(np.median(angles))
+    if len(angles) < 3 or not 0.4 <= abs(angle) <= 8 or np.median(np.abs(np.array(angles) - angle)) > 1:
+        return 0.0
+    return angle
+
+
+def deskew_page(img, angle=None):
+    import cv2
+    if angle is None:
+        angle = grid_angle(img)
+    if not angle:
+        return img
+    h, w = img.shape[:2]
+    matrix = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
+    co, si = abs(matrix[0, 0]), abs(matrix[0, 1])
+    width, height = math.ceil(w * co + h * si), math.ceil(w * si + h * co)
+    matrix[:, 2] += ((width-w)/2, (height-h)/2)
+    return cv2.warpAffine(img, matrix, (width, height), borderValue=(255, 255, 255))
+
+
+def detect_tables_with_cells(img_bgr, *, aligned=False) -> list[dict]:
+    """Jeśli potrzeba obrotu, zwróć też obraz odniesienia dla współrzędnych."""
+    image = img_bgr if aligned else deskew_page(img_bgr)
+    tables = _tables(image)
+    if image is not img_bgr:
+        for table in tables:
+            table["aligned_image"] = image
+    return tables
+
+
+def _tables(img_bgr):
     """
     Wykrywa tabele z liniami siatki na zeskanowanej stronie ksiazki
     oraz wyznacza dokladne wspolrzedne komorek (z obsluga rowspan/colspan).
@@ -1606,8 +1370,14 @@ def extract_lines_from_result(res_list) -> list[tuple[float, float, str]]:
             continue
         data = res.json["res"] if hasattr(res, "json") and isinstance(res.json, dict) and "res" in res.json else res
         if isinstance(data, dict) and "rec_texts" in data:
-            texts = data.get("rec_texts") or []
-            polys = data.get("rec_polys") or data.get("dt_polys") or []
+            texts = data.get("rec_texts")
+            if texts is None:
+                continue
+            polys = data.get("rec_polys")
+            if polys is None or not len(polys):
+                polys = data.get("dt_polys")
+            if polys is None:
+                polys = []
             for idx, txt in enumerate(texts):
                 t = str(txt).strip()
                 if not t:
@@ -1617,8 +1387,7 @@ def extract_lines_from_result(res_list) -> list[tuple[float, float, str]]:
                     y_top = float(pts[:, 1].min())
                     x_left = float(pts[:, 0].min())
                 else:
-                    y_top = float(idx * 30)
-                    x_left = 0.0
+                    y_top, x_left = None, None
                 items.append((y_top, x_left, t))
         elif isinstance(data, list):
             for entry in data:
@@ -1643,8 +1412,14 @@ def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float,
             continue
         data = res.json["res"] if hasattr(res, "json") and isinstance(res.json, dict) and "res" in res.json else res
         if isinstance(data, dict) and "rec_texts" in data:
-            texts = data.get("rec_texts") or []
-            polys = data.get("rec_polys") or data.get("dt_polys") or []
+            texts = data.get("rec_texts")
+            if texts is None:
+                continue
+            polys = data.get("rec_polys")
+            if polys is None or not len(polys):
+                polys = data.get("dt_polys")
+            if polys is None:
+                polys = []
             for idx, txt in enumerate(texts):
                 t = str(txt).strip()
                 if not t:
@@ -1654,8 +1429,7 @@ def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float,
                     y0, y1 = float(pts[:, 1].min()), float(pts[:, 1].max())
                     x0, x1 = float(pts[:, 0].min()), float(pts[:, 0].max())
                 else:
-                    y0, y1 = float(idx * 30), float(idx * 30 + 22)
-                    x0, x1 = 0.0, 200.0
+                    y0 = x0 = y1 = x1 = None
                 items.append((y0, x0, y1, x1, t))
         elif isinstance(data, list):
             for entry in data:
@@ -1877,7 +1651,7 @@ def _insert_opening_quote_at_rel_x(text: str, rel_x: float, max_char_idx: int | 
         return text, False
     limit = L if max_char_idx is None else min(L, max_char_idx)
     candidates = []
-    for m in re.finditer(r'(?:^|(?<=[\s\(\[–—]))(?=[A-Za-z\u00C0-\u024F0-9])', text):
+    for m in re.finditer(r'(?:^|(?<=[\s\(\[–—])|(?<=,,))(?=[A-Za-z\u00C0-\u024F0-9])', text):
         pos = m.start()
         if pos < limit:
             if pos > 0 and text[pos - 1] in '„"«“':
@@ -1909,6 +1683,9 @@ def restore_visual_opening_quotes(
     if not box_items:
         return []
 
+    if any(box[0] is None for box in box_items):
+        warnings.warn("Brak geometrii OCR. Pomijam korektę wizualną i zachowuję kolejność modelu.")
+        return [(None, None, box[4]) for box in box_items]
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape
 
@@ -1998,10 +1775,12 @@ def restore_visual_opening_quotes(
     return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
 
 
-def format_cell_lines(items: list[tuple[float, float, str]]) -> list[str]:
+def format_cell_lines(items, valid=None):
     """Laczy rozpoznane fragmenty wewnatrz jednej komorki tabeli w czytelne wiersze."""
     if not items:
         return []
+    if any(x[0] is None for x in items):
+        return [x[2] for x in items]
     items_sorted = sorted(items, key=lambda it: (round(it[0] / 15.0), it[1]))
     raw_lines: list[str] = []
     cur_y = items_sorted[0][0]
@@ -2019,7 +1798,7 @@ def format_cell_lines(items: list[tuple[float, float, str]]) -> list[str]:
     merged: list[str] = []
     for ln in raw_lines:
         if merged and merged[-1].endswith("-") and len(merged[-1]) >= 2 and merged[-1][-2].isalpha() and ln and ln[0].islower():
-            merged[-1] = merged[-1][:-1] + ln
+            merged[-1] = ocr_text.join_word(merged[-1], ln, valid)
         else:
             merged.append(ln)
     return merged
@@ -2035,6 +1814,7 @@ def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn, hi_img_bgr=
     import cv2
     import numpy as np
 
+    img_bgr = table_info.get("aligned_image", img_bgr)
     src_img = hi_img_bgr if (hi_img_bgr is not None and hi_ratio > 1.01) else img_bgr
     ratio = hi_ratio if (hi_img_bgr is not None and hi_ratio > 1.01) else 1.0
     H, W = src_img.shape[:2]
@@ -2050,7 +1830,13 @@ def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn, hi_img_bgr=
         clean_cr = preprocess_for_ocr(cr)
         padded = cv2.copyMakeBorder(clean_cr, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
         res = ocr_predict_fn(padded)
-        return format_cell_lines(extract_lines_from_result(res))
+        lines = format_cell_lines(extract_lines_from_result(res))
+        if not lines:
+            lines = format_cell_lines(extract_lines_from_result(ocr_predict_fn(cr)))
+        if not lines:
+            warnings.warn("Nie odczytano niepustej komórki tabeli.")
+            return ["[komórka do sprawdzenia]"]
+        return lines
 
     for cell in table_info["cells"]:
         x0, y0, x1, y1 = cell["bbox"]
@@ -2059,7 +1845,8 @@ def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn, hi_img_bgr=
         cx1 = min(W, int(round(x1 * ratio)) - margin_in)
         cy1 = min(H, int(round(y1 * ratio)) - margin_in)
         if cx1 - cx0 < 8 or cy1 - cy0 < 8:
-            cell_texts[(cell["r"], cell["c"])] = []
+            warnings.warn("Za mała komórka do rozpoznania.")
+            cell_texts[(cell["r"], cell["c"])] = ["[komórka do sprawdzenia]"]
             continue
 
         crop = src_img[cy0:cy1, cx0:cx1]
@@ -2171,26 +1958,25 @@ def assemble_page_markdown(
     """
     table_blocks = sorted(table_blocks or [], key=lambda tb: tb[0])
 
-    # Odfiltruj zywa pagine (gorny pasek naglowka < 13% wysokosci strony i numery stron)
-    body_items = []
-    for (y, x, t) in items:
-        if re.fullmatch(r"\d{1,3}", t) and (y < 0.13 * img_h or y > 0.90 * img_h):
-            continue
-        if (
-            y < 0.13 * img_h
-            and t == t.upper()
-            and len(t) >= 6
-            and not re.match(r"^(CZĘŚĆ|ROZDZIAŁ|SPIS\s+TREŚCI|PRZEDMOWA)\b", t)
-        ):
-            # Zywa pagina na gorze strony (np. "3. KONTEKST HISTORYCZNY...")
-            continue
-        if y > 0.95 * img_h:
-            continue
-        body_items.append((y, x, t))
-
+    if any(x[0] is None for x in items):
+        return "\n\n".join([x[2] for x in items] + [block for _, block in table_blocks])
+    # Usuwamy tylko odizolowane numery stron. Treść dolnej strefy jest chroniona.
+    has_notes = any("footnote-sep" in t for _, t in table_blocks)
+    body_items = [(y, x, t) for y, x, t in items if not (
+        re.fullmatch(r"\d{1,3}", t) and (y < .10 * img_h or (not has_notes and y > .93 * img_h)))]
     if not body_items and not table_blocks:
         body_items = items
-
+    # Szukaj powtarzalnej, szerokiej przerwy między kolumnami.
+    if not table_blocks and len(body_items) >= 4:
+        coords = sorted(x for _, x, _ in body_items)
+        gap, mid = max((b-a, (a+b)/2) for a,b in zip(coords, coords[1:]))
+        if gap > .22 * img_h:
+            lhs = [i for i in body_items if i[1] < mid]
+            rhs = [i for i in body_items if i[1] >= mid]
+            if (min(len(lhs), len(rhs)) >= 2 and
+                max(min(i[0] for i in col) for col in [lhs, rhs]) <
+                min(max(i[0] for i in col) for col in [lhs, rhs])):
+                return "\n\n".join(assemble_page_markdown(col, img_h) for col in (lhs, rhs))
     # Zgrupuj elementy w wiersze tekstu (y, x, line_txt)
     lines: list[tuple[float, float, str]] = []
     if body_items:
@@ -2220,7 +2006,7 @@ def assemble_page_markdown(
 
     def format_footnote_para(text: str) -> str:
         t = text.strip()
-        m = re.match(r"^(\d{1,2})\s+(.+)$", t)
+        m = re.match(r"^(\d{1,3})[.)]?\s+(.+)$", t)
         if m:
             num, rest = m.group(1), m.group(2)
             return f'<p class="footnote"><sup>{html.escape(num)}</sup> {html.escape(rest, quote=False)}</p>'
@@ -2255,7 +2041,7 @@ def assemble_page_markdown(
         if in_footnotes:
             is_new_fn = (
                 (x - min_x > 22.0)
-                or bool(re.match(r"^\d{1,2}\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]", line_txt))
+                or bool(re.match(r"^\d{1,3}[.)]?\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]", line_txt))
             )
             if not cur_para:
                 cur_para = line_txt
@@ -2263,10 +2049,7 @@ def assemble_page_markdown(
                 flush_para()
                 cur_para = line_txt
             else:
-                if cur_para.endswith("-") and len(cur_para) >= 2 and cur_para[-2].isalpha() and line_txt[0].islower():
-                    cur_para = cur_para[:-1] + line_txt
-                else:
-                    cur_para += " " + line_txt
+                cur_para = ocr_text.join_word(cur_para, line_txt)
             continue
 
         # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
@@ -2298,10 +2081,7 @@ def assemble_page_markdown(
             flush_para()
             cur_para = line_txt
         else:
-            if cur_para.endswith("-") and len(cur_para) >= 2 and cur_para[-2].isalpha() and line_txt[0].islower():
-                cur_para = cur_para[:-1] + line_txt
-            else:
-                cur_para += " " + line_txt
+            cur_para = ocr_text.join_word(cur_para, line_txt)
 
     flush_para()
     return "\n\n".join(blocks)
@@ -2410,99 +2190,116 @@ def apply_case_pattern(orig: str, repl_lower: str) -> str:
     return repl_lower
 
 
-def download_sjp_odm(dict_dir: Path) -> bool:
-    """Pobiera pelny slownik odmian SJP.pl (odm.txt — ok. 3.5 mln form) ze strony sjp.pl/sl/odmiany/."""
-    import io
-    import urllib.parse
-    import urllib.request
-
-    dict_dir.mkdir(parents=True, exist_ok=True)
-    odm_path = dict_dir / "odm.txt"
-    if odm_path.exists() and odm_path.stat().st_size > 1_000_000:
-        print(f"[SŁOWNIK SJP] Już pobrany: {odm_path.name} ({odm_path.stat().st_size / (1024*1024):.1f} MB)")
-        return True
-
-    page_url = "https://sjp.pl/sl/odmiany/"
-    print("[SŁOWNIK SJP] Sprawdzanie najnowszej paczki odmian na https://sjp.pl/sl/odmiany/ ...")
+def valid_odm(data):
     try:
-        req = urllib.request.Request(page_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            page_html = resp.read().decode("utf-8", errors="ignore")
-        m = re.search(r'href=["\']([^"\']*sjp-odm-[^"\']*\.zip)["\']', page_html, flags=re.IGNORECASE)
-        if not m:
-            print("  [UWAGA] Nie znaleziono linku sjp-odm-*.zip na stronie sjp.pl.")
+        lines = data.decode("utf-8-sig").splitlines()
+        return (len(data) > 1_000_000 and len(lines) > 10000 and
+                any("," in x for x in lines[:1000]) and "<html" not in lines[0].lower())
+    except (UnicodeError, IndexError):
+        return False
+
+
+def fetch_bytes(url, limit):
+    import urllib.request
+    from urllib.parse import urlsplit
+    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/19"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        if hasattr(response, "geturl") and urlsplit(response.geturl()).scheme != "https":
+            raise ValueError("Oczekiwano HTTPS")
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Przekroczony limit rozmiaru słownika")
+    return raw
+
+
+def download_sjp_odm(dict_dir: Path) -> bool:
+    from urllib.parse import urljoin, urlsplit
+    from io import BytesIO
+    from ocr_storage import atomic
+    path = dict_dir / "odm.txt"
+    if path.exists() and valid_odm(path.read_bytes()):
+        return True
+    try:
+        url = "https://sjp.pl/sl/odmiany/"
+        page = fetch_bytes(url, 4_000_000).decode("utf-8")
+        match = re.search(r'href=["\']([^"\']*sjp-odm-[^"\']*\.zip)["\']', page, re.I)
+        if not match:
             return False
-        zip_url = urllib.parse.urljoin(page_url, m.group(1))
-        print(f"[SŁOWNIK SJP] Pobieranie {zip_url} (~6-8 MB)...")
-        req2 = urllib.request.Request(zip_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req2, timeout=60) as resp2:
-            zbytes = resp2.read()
-        with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
-            odm_member = next((n for n in zf.namelist() if n.lower().endswith("odm.txt")), None)
-            if not odm_member:
-                print("  [UWAGA] W archiwum SJP nie znaleziono pliku odm.txt.")
+        url = urljoin(url, match[1])
+        if urlsplit(url).hostname not in ("sjp.pl", "www.sjp.pl") or urlsplit(url).scheme != "https":
+            return False
+        with zipfile.ZipFile(BytesIO(fetch_bytes(url, 64_000_000))) as archive:
+            member = next((f for f in archive.infolist() if Path(f.filename).name.lower() == "odm.txt"), None)
+            if member is None or member.file_size > 220_000_000:
                 return False
-            raw_odm = zf.read(odm_member)
-        tmp = odm_path.with_suffix(".txt.tmp")
-        tmp.write_bytes(raw_odm)
-        tmp.replace(odm_path)
-        print(f"[SŁOWNIK SJP] Rozpakowano odm.txt ({odm_path.stat().st_size / (1024*1024):.1f} MB) do slownik_pl/")
+            data = archive.read(member)
+        if not valid_odm(data):
+            return False
+        atomic(path, data)
         return True
     except Exception as exc:
-        print(f"  [UWAGA] Nie udało się pobrać słownika SJP odm.txt: {exc}")
+        print(f"[SJP] Nie udało się pobrać odmian: {exc}")
         return False
 
 
 def ensure_polish_dict_files(dict_dir: Path) -> bool:
-    """Pobiera jednorazowo oficjalny slownik polski LibreOffice (pl_PL.dic + pl_PL.aff, ~1.8 MB)."""
-    import urllib.request
+    """Kontrola lokalnej pary. Nigdy nie uruchamia sieci."""
+    try:
+        aff, dic = dict_dir / "pl_PL.aff", dict_dir / "pl_PL.dic"
+        with aff.open("rb") as f:
+            if not f.readline().strip().startswith(b"SET "):
+                return False
+        with dic.open("rb") as f:
+            count = int(f.readline())
+            return count > 10000 and abs(sum(1 for line in f if line.strip()) - count) < 20
+    except (ValueError, OSError):
+        return False
 
-    dict_dir.mkdir(parents=True, exist_ok=True)
-    dic_path = dict_dir / "pl_PL.dic"
-    aff_path = dict_dir / "pl_PL.aff"
-    if dic_path.exists() and dic_path.stat().st_size > 100_000 and aff_path.exists() and aff_path.stat().st_size > 20_000:
-        return True
 
-    print("[SŁOWNIK pl_PL] Pobieranie słownika odmian LibreOffice / Hunspell (~1.8 MB)...")
-    for fname, urls in _PL_DICT_URLS.items():
-        dst = dict_dir / fname
-        min_sz = 100_000 if fname.endswith(".dic") else 20_000
-        if dst.exists() and dst.stat().st_size > min_sz:
-            continue
-        ok = False
-        for url in urls:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=25) as resp:
-                    data = resp.read()
-                if len(data) > min_sz:
-                    tmp = dst.with_suffix(dst.suffix + ".tmp")
-                    tmp.write_bytes(data)
-                    tmp.replace(dst)
-                    ok = True
-                    break
-            except Exception as exc:
-                print(f"  [UWAGA] Nie udało się pobrać {fname} z {url}: {exc}")
-        if not ok:
+def download_all_polish_dicts(base_dir: Path) -> bool:
+    from spylls.hunspell import Dictionary
+    folder = base_dir / "slownik_pl"
+    folder.mkdir(parents=True, exist_ok=True)
+    sjp = download_sjp_odm(folder)
+
+    def verify(path):
+        if not ensure_polish_dict_files(path):
             return False
-    print("[SŁOWNIK pl_PL] Pobrano pomyślnie do folderu slownik_pl/")
-    return True
+        try:
+            lookup = Dictionary.from_files(str(path / "pl_PL")).lookup
+            return all(lookup(word) for word in ("dom", "książka", "tekst"))
+        except Exception as exc:
+            print(f"[Hunspell] {exc}")
+            return False
 
-
-def download_all_polish_dicts(base_dir: Path) -> None:
-    dict_dir = base_dir / "slownik_pl"
-    dict_dir.mkdir(parents=True, exist_ok=True)
-    print("============================================================")
-    print("  POBIERANIE POLSKICH SŁOWNIKÓW Z ODMIANAMI (slownik_pl/)")
-    print("============================================================")
-    ok_sjp = download_sjp_odm(dict_dir)
-    ok_hun = ensure_polish_dict_files(dict_dir)
-    custom = dict_dir / "wlasny_slownik.txt"
-    print("\nPodsumowanie zawartości folderu slownik_pl/:")
-    print(f"  1) SJP.pl pełny słownik odmian (odm.txt):     {'OK' if ok_sjp else 'BRAK'}")
-    print(f"  2) LibreOffice Hunspell (pl_PL.dic + .aff):   {'OK' if ok_hun else 'BRAK'}")
-    print(f"  3) Słownik dziedzinowy (wlasny_slownik.txt):  {'OK' if custom.exists() else 'BRAK'}")
-    print("============================================================")
+    hun = verify(folder)
+    if not hun:
+        with tempfile.TemporaryDirectory(dir=folder) as temp:
+            stage = Path(temp)
+            for i in range(2):
+                try:
+                    for name, sources in _PL_DICT_URLS.items():
+                        (stage / name).write_bytes(fetch_bytes(sources[i], 32_000_000))
+                    if not verify(stage):
+                        continue
+                    originals = {name: (folder/name).read_bytes() if (folder/name).exists() else None
+                                 for name in _PL_DICT_URLS}
+                    try:
+                        for name in _PL_DICT_URLS:
+                            os.replace(stage / name, folder / name)
+                    except OSError:
+                        for name, old in originals.items():
+                            if old is None:
+                                (folder/name).unlink(missing_ok=True)
+                            else:
+                                (folder/name).write_bytes(old)
+                        raise
+                    hun = True
+                    break
+                except Exception as exc:
+                    print(f"[Hunspell] {exc}")
+    print(f"SJP: {sjp}, Hunspell: {hun}")
+    return sjp and hun
 
 
 
@@ -2637,20 +2434,28 @@ class PolishOCRCorrector:
         self._raw_lookup = lookup_fn
         self.source_name = source_name
         self._lookup_cache: dict[str, bool] = {}
+        self.frozen = False
         self._word_cache: dict[str, str] = {}
         self.corpus_counts: dict[str, int] = {}
         self.fixes_count = 0
 
+    def prepare_corpus(self, pages):
+        self.corpus_counts.clear()
+        self._word_cache.clear()
+        for page in pages:
+            self.observe_text(page)
+        self.frozen = True
+
     def observe_text(self, text: str) -> None:
         """Zlicza poprawne polskie wyrazy z tekstu ksiazki, aby czestsze slowa wygrywaly przy kolizjach."""
         word_re = re.compile(r"(?<![A-Za-z0-9_/])([A-Za-zÀ-ɏ]{3,})(?![A-Za-z0-9_])")
-        for part in re.split(r"(<[^>]+>)", text):
-            if not part or part.startswith("<"):
-                continue
+        def collect(part):
             for w in word_re.findall(part):
-                low = w.lower()
                 if self.is_valid_any_case(w):
+                    low = w.lower()
                     self.corpus_counts[low] = self.corpus_counts.get(low, 0) + 1
+            return part
+        ocr_text.transform(text, collect)
 
     def _freq_bonus(self, cand_low: str) -> float:
         bonus = 0.0
@@ -2685,7 +2490,7 @@ class PolishOCRCorrector:
         max_cost = 1.80 if is_capitalized else 1.95
         allow_tier_b = len(base_low) >= 4
         pq: list[tuple[float, int, int, str]] = [(0.0, 0, 0, base_low)]
-        visited: dict[str, float] = {base_low: 0.0}
+        visited = {(base_low, 0, 0): 0.0}
         pops = 0
         max_pops = 280
         # Zbieramy WSZYSTKIE poprawne kandydaty w oknie kosztu (first_cost + 0.55),
@@ -2697,12 +2502,14 @@ class PolishOCRCorrector:
             cost, edits, tb_cnt, cur = heapq.heappop(pq)
             if cost > search_limit + 1e-9:
                 break
-            if cost > visited.get(cur, 999.0) + 1e-9:
+            if cost > visited.get((cur, edits, tb_cnt), 999.0) + 1e-9:
                 continue
             pops += 1
 
             if edits > 0:
                 if self.is_valid(cur) or (is_capitalized and self.is_valid(cur.capitalize())):
+                    if any(word == cur for _, word in found):
+                        continue
                     score = cost - self._freq_bonus(cur)
                     found.append((score, cur))
                     if len(found) == 1:
@@ -2721,16 +2528,16 @@ class PolishOCRCorrector:
                         nc = cost + w
                         if nc <= max_cost:
                             nxt = cur[:idx] + rep + cur[idx + 1:]
-                            if nc < visited.get(nxt, 999.0):
-                                visited[nxt] = nc
+                            if nc < visited.get((nxt, edits + 1, tb_cnt), 999.0):
+                                visited[(nxt, edits + 1, tb_cnt)] = nc
                                 heapq.heappush(pq, (nc, edits + 1, tb_cnt, nxt))
                 if allow_tier_b and (tb_cnt < (1 if is_capitalized else 2)) and ch in _RULES_TIER_B_1:
                     for rep, w in _RULES_TIER_B_1[ch]:
                         nc = cost + w
                         if nc <= max_cost:
                             nxt = cur[:idx] + rep + cur[idx + 1:]
-                            if nc < visited.get(nxt, 999.0):
-                                visited[nxt] = nc
+                            if nc < visited.get((nxt, edits + 1, tb_cnt + 1), 999.0):
+                                visited[(nxt, edits + 1, tb_cnt + 1)] = nc
                                 heapq.heappush(pq, (nc, edits + 1, tb_cnt + 1, nxt))
 
             if allow_tier_b and (tb_cnt < (1 if is_capitalized else 2)):
@@ -2742,8 +2549,8 @@ class PolishOCRCorrector:
                                 nc = cost + w
                                 if nc <= max_cost:
                                     nxt = cur[:idx] + rep + cur[idx + 2:]
-                                    if nc < visited.get(nxt, 999.0):
-                                        visited[nxt] = nc
+                                    if nc < visited.get((nxt, edits + 1, tb_cnt + 1), 999.0):
+                                        visited[(nxt, edits + 1, tb_cnt + 1)] = nc
                                         heapq.heappush(pq, (nc, edits + 1, tb_cnt + 1, nxt))
                     ch = cur[idx]
                     if ch in _RULES_TIER_B_2:
@@ -2751,8 +2558,8 @@ class PolishOCRCorrector:
                             nc = cost + w
                             if nc <= max_cost:
                                 nxt = cur[:idx] + rep + cur[idx + 1:]
-                                if nc < visited.get(nxt, 999.0):
-                                    visited[nxt] = nc
+                                if nc < visited.get((nxt, edits + 1, tb_cnt + 1), 999.0):
+                                    visited[(nxt, edits + 1, tb_cnt + 1)] = nc
                                     heapq.heappush(pq, (nc, edits + 1, tb_cnt + 1, nxt))
 
         if found:
@@ -2805,47 +2612,37 @@ class PolishOCRCorrector:
         return word
 
     def correct_markdown(self, md_text: str) -> tuple[str, int]:
-        self.observe_text(md_text)
+        if not self.frozen:
+            self.observe_text(md_text)
+            self._word_cache.clear()
         before = self.fixes_count
-        parts = re.split(r"(<[^>]+>)", md_text)
-        word_re = re.compile(r"(?<![A-Za-z0-9_/])([A-Za-z\u00C0-\u024F]+)(?![A-Za-z0-9_])")
-        out_parts = []
-        for part in parts:
-            if not part or part.startswith("<"):
-                out_parts.append(part)
-            else:
-                out_parts.append(word_re.sub(lambda m: self.correct_word(m.group(1)), part))
-        return "".join(out_parts), (self.fixes_count - before)
+        word_re = re.compile(r"(?<![\w/])([A-Za-z\u00C0-\u024F]+(?:[-’'][A-Za-z\u00C0-\u024F]+)*)(?!\w)")
+        def replace(m):
+            value = m[0]
+            if any(mark in value for mark in ("-", "'", "’")):
+                return value
+            return self.correct_word(value)
+        result = ocr_text.transform(md_text, lambda part: word_re.sub(replace, part))
+        return result, self.fixes_count - before
 
 
 def load_polish_corrector(base_dir: Path) -> PolishOCRCorrector | None:
-    """
-    Laduje i laczy WSZYSTKIE dostepne polskie slowniki odmian z folderu slownik_pl/:
-      1) slownik_pl/wlasny_slownik.txt (dolaczony w paczce — terminologia ksiazki i nazwiska)
-      2) slownik_pl/odm.txt            (pelny SJP.pl — ok. 3.5 mln form odmienionych, O(1))
-      3) slownik_pl/pl_PL.dic + .aff   (LibreOffice Hunspell pl_PL przez spylls — automatycznie pobierany)
-    """
+    """Ładuje wyłącznie lokalne pliki. Aktualizacja wymaga --download-dicts."""
     dict_dir = base_dir / "slownik_pl"
-    dict_dir.mkdir(parents=True, exist_ok=True)
     sources: list[str] = []
     word_set: set[str] = set()
 
     # 1) Slownik dziedzinowy/wlasny (zawsze w paczce ZIP)
     custom_path = dict_dir / "wlasny_slownik.txt"
     if custom_path.exists():
-        for line in custom_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            w = line.strip()
-            if w and not w.startswith("#"):
-                word_set.add(w)
-                word_set.add(w.lower())
-        sources.append(f"wlasny_slownik.txt ({len(word_set) // 2} haseł)")
+        entries = {s.strip() for s in custom_path.read_text(encoding="utf-8-sig").splitlines()
+                   if s.strip() and not s.lstrip().startswith("#")}
+        word_set.update(entries)
+        word_set.update(w.lower() for w in entries)
+        sources.append(f"wlasny_slownik.txt ({len(entries)} haseł)")
 
-    # 2) Pelny slownik odmian SJP.pl (odm.txt) — jesli brak, sprobuje pobrac automatycznie
     odm_path = dict_dir / "odm.txt"
-    if not (odm_path.exists() and odm_path.stat().st_size > 1_000_000):
-        download_sjp_odm(dict_dir)
-
-    if odm_path.exists() and odm_path.stat().st_size > 1_000_000:
+    if odm_path.exists() and valid_odm(odm_path.read_bytes()):
         t0 = time.time()
         print(f"[SŁOWNIK PL] Ładowanie pełnego słownika odmian SJP ({odm_path.name})...")
         n_before = len(word_set)
@@ -2895,16 +2692,28 @@ def load_polish_corrector(base_dir: Path) -> PolishOCRCorrector | None:
 # 4. URUCHOMIENIE SILNIKOW OCR (VL GPU / TURBO GPU / CPU)
 # ==============================================================================
 
-def check_paddle_gpu() -> str:
+def check_paddle_gpu(index=None) -> str:
     import paddle
-    if paddle.device.is_compiled_with_cuda() and paddle.device.cuda.device_count() > 0:
-        props = paddle.device.cuda.get_device_properties(0)
-        name = getattr(props, "name", "NVIDIA GPU")
-        total_gb = getattr(props, "total_memory", 0) / (1024 ** 3)
-        print(f"[GPU AKTYWNE] {name} ({total_gb:.1f} GB VRAM) | CUDA OK")
-        return "gpu:0"
-    print("[UWAGA] PaddlePaddle nie wykrył GPU CUDA — przechodzę na CPU.")
-    return "cpu"
+    count = paddle.device.cuda.device_count() if paddle.device.is_compiled_with_cuda() else 0
+    if index is None and count:
+        # Wybieraj spośród urządzeń rzeczywiście widocznych w bieżącym procesie.
+        gpus = []
+        for i in range(count):
+            props = paddle.device.cuda.get_device_properties(i)
+            cc = getattr(props, "major", 0) + getattr(props, "minor", 0) / 10
+            gpus.append(dict(index=i, name=props.name, cc=cc or infer_cc_from_name(props.name),
+                             vram_gb=props.total_memory / (1024 ** 3)))
+        index = classify_hardware("", os.cpu_count() or 1, 0, gpus)["best_gpu"]["index"]
+    if index is not None and 0 <= index < count:
+        props = paddle.device.cuda.get_device_properties(index)
+        device = f"gpu:{index}"
+        if hasattr(paddle, "set_device"):
+            paddle.set_device(device)
+            if paddle.device.get_device() != device:
+                raise RuntimeError(f"Nie potwierdzono wybranego urządzenia {device}.")
+        print(f"[GPU] {device} {props.name}")
+        return device
+    raise RuntimeError("Brak wybranego urządzenia CUDA. Uruchom tryb CPU.")
 
 
 def free_gpu_cache() -> None:
@@ -2918,406 +2727,295 @@ def free_gpu_cache() -> None:
 
 def load_vl_pipeline(device: str):
     from paddleocr import PaddleOCRVL
-    for ver in (None, "v1.8", "v1.5"):
-        for extra in (
-            dict(device=device, use_doc_orientation_classify=False, use_doc_unwarping=False),
-            dict(device=device),
-            dict(),
-        ):
-            try:
-                kw = dict(extra)
-                if ver is not None:
-                    kw["pipeline_version"] = ver
-                print(f"Ładowanie PaddleOCR-VL ({ver or 'domyślna'}) na {device}...")
-                return PaddleOCRVL(**kw)
-            except (ValueError, TypeError):
-                continue
-    return PaddleOCRVL()
+    try:
+        return PaddleOCRVL(device=device, use_doc_orientation_classify=False, use_doc_unwarping=False)
+    except TypeError as exc:
+        if "unexpected keyword" not in str(exc):
+            raise
+        return PaddleOCRVL(device=device)
 
 
 def load_ppocr_pipeline(device: str, threads: int):
     from paddleocr import PaddleOCR
+    options = dict(lang="pl", device=device)
     if device == "cpu":
-        candidates = [
-            dict(
-                lang="pl",
-                device="cpu",
-                cpu_threads=threads,
-                enable_mkldnn=False,
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
-                use_textline_orientation=False,
-            ),
-            dict(
-                lang="pl",
-                device="cpu",
-                enable_mkldnn=False,
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
-                use_textline_orientation=False,
-            ),
-            dict(lang="pl", device="cpu", enable_mkldnn=False),
-            dict(lang="pl", enable_mkldnn=False),
-            dict(lang="pl"),
-        ]
-    else:
-        candidates = [
-            dict(
-                lang="pl",
-                device=device,
-                use_doc_orientation_classify=False,
-                use_doc_unwarping=False,
-                use_textline_orientation=False,
-            ),
-            dict(lang="pl", device=device),
-            dict(lang="pl"),
-        ]
-    for kw in candidates:
-        try:
-            return PaddleOCR(**kw)
-        except TypeError:
-            continue
-    return PaddleOCR(lang="pl")
+        options.update(cpu_threads=threads, enable_mkldnn=False)
+    try:
+        return PaddleOCR(**options, use_doc_orientation_classify=False, use_doc_unwarping=False,
+                         use_textline_orientation=False)
+    except TypeError as exc:
+        if "unexpected keyword" not in str(exc):
+            raise
+        return PaddleOCR(**options)
+
+def render_page(doc, page_no, scale):
+    with closing(doc[page_no - 1]) as page:
+        with closing(page.render(scale=scale)) as bitmap:
+            return bitmap.to_pil().convert("RGB").copy()
 
 
-def run_ocr_job(
-    input_pdf: Path,
-    output_md: Path,
-    mode: str,
-    threads: int = 8,
-    start_page: int = 1,
-    end_page: int | None = None,
-    title: str = "Sprawne zarządzanie organizacją",
-    author: str = "Witold Kieżun",
-    use_dict: bool = True,
-    footnotes_mode: str = "bottom",
-    use_heuristics: bool = True,
-) -> None:
-    os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
-
-    if mode == "cpu":
-        os.environ["FLAGS_use_mkldnn"] = "0"
-        os.environ["FLAGS_enable_mkldnn"] = "0"
-        os.environ["FLAGS_use_onednn"] = "0"
-
+def pp_page(doc, page_no, image, predict):
     import cv2
     import numpy as np
+    # Wykryj kąt raz. Zastosuj tę samą geometrię na obu renderach.
+    base = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+    angle = grid_angle(base)
+    aligned = deskew_page(base, angle)
+    del base
+    height, width = aligned.shape[:2]
+    tables = detect_tables_with_cells(aligned, aligned=True)
+    exclusions = [t["bbox"] for t in tables]
+    arrows = detect_standalone_arrows(aligned, exclude_bboxes=exclusions)
+    rules = detect_footnote_rules(aligned, exclude_bboxes=exclusions)
+    masked = aligned.copy() if tables or arrows or rules else aligned
+    blocks, notes = [], []
+    if tables or rules:
+        hi = cv2.cvtColor(np.asarray(render_page(doc, page_no, 4.2)), cv2.COLOR_RGB2BGR)
+        hi = deskew_page(hi, angle)
+        ry, rx = hi.shape[0] / height, hi.shape[1] / width
+        for table in tables:
+            x0, y0, x1, y1 = table["bbox"]
+            block = ocr_table_to_markdown(aligned, table, predict, hi_img_bgr=hi, hi_ratio=ry)
+            if "[komórka do sprawdzenia]" in block or not re.sub(r"<[^>]*>|[\s|\-]", "", block):
+                warnings.warn(f"Strona {page_no}: niepełna tabela, powtarzam odczyt całego obszaru.")
+                retry = extract_lines_from_result(predict(aligned[y0:y1, x0:x1]))
+                if retry:
+                    block += "\n\n**Odczyt pomocniczy tabeli**\n\n" + " ".join(x[-1] for x in retry)
+                else:
+                    block += "\n\n[Tabela wymaga sprawdzenia na skanie]"
+            blocks.append((float(y0), block))
+            masked[max(0, y0 - 2):y1 + 2, max(0, x0 - 2):x1 + 2] = 255
+        for fy, (_, y, _, h) in rules:
+            if any(box[3] > y for box in exclusions):
+                warnings.warn("Tabela w strefie przypisu. Pozostały tekst zachowano w odczycie strony.")
+                continue
+            start = round((y + h + 2) * ry)
+            crop = hi[start:, :]
+            if len(crop) >= 16:
+                pad = 16
+                padded = cv2.copyMakeBorder(preprocess_for_ocr(crop), pad, pad, pad, pad,
+                                             cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                boxes = extract_lines_with_boxes(predict(padded))
+                for cy, cx, text in restore_visual_opening_quotes(padded, boxes):
+                    if cy is not None:
+                        notes.append(((start + max(0, cy - pad)) / ry, max(0, cx - pad) / rx, text))
+            if notes:
+                blocks.append((fy, '<hr class="footnote-sep"/>'))
+                masked[max(0, y - 2):, :] = 255
+            else:
+                warnings.warn("Brak odczytu strefy przypisu. Pozostawiono ją w OCR strony.")
+        del hi
+    for _, _, _, (x, y, w, h) in arrows:
+        masked[max(0, y-2):y+h+2, max(0, x-2):x+w+2] = 255
+    body = preprocess_for_ocr(masked)
+    boxes = extract_lines_with_boxes(predict(body))
+    if not boxes and (masked[:, :, 0] < 170).sum() > 40:
+        boxes = extract_lines_with_boxes(predict(masked))
+        if not boxes and (blocks or notes):
+            raise RuntimeError(f"Strona {page_no}: główny tekst nie został rozpoznany. Ponów odczyt.")
+    items = restore_visual_opening_quotes(body, boxes)
+    items.extend(notes)
+    items.extend((y, x, sym) for y, x, sym, _ in arrows)
+    return assemble_page_markdown(items, height, table_blocks=blocks)
+
+
+def vl_page(model, image, cache, out_dir):
+    """Oddzielny folder na każdą predykcję. Zachowuj tylko wskazane ilustracje."""
+    from ocr_storage import atomic
+    from urllib.parse import quote
+    assets = {}
+    chunks = []
+    with tempfile.TemporaryDirectory(dir=cache.root) as tmp:
+        path = Path(tmp) / "strona.png"
+        image.save(path)
+        for i, obj in enumerate(model.predict(str(path))):
+            dest = Path(tmp) / str(i)
+            dest.mkdir()
+            obj.save_to_markdown(save_path=str(dest))
+            for md in sorted(dest.rglob("*.md")):
+                def relocate(match):
+                    src = (md.parent / unquote(match[2])).resolve()
+                    if not src.is_relative_to(dest.resolve()) or not src.is_file():
+                        raise ValueError(f"Brak ilustracji VL {src.name}")
+                    sha = digest(src)
+                    item = cache.root / "img" / (sha + src.suffix.lower())
+                    atomic(item, src.read_bytes())
+                    assets[item.relative_to(cache.root).as_posix()] = sha
+                    return match[1] + quote(item.relative_to(out_dir).as_posix()) + match[3]
+                chunks.append(re.sub(r'(!\[[^\]]*\]\(|<img\b[^>]*?src=")([^")]+)([")])',
+                                     relocate, md.read_text(encoding="utf-8").strip()))
+    return "\n\n".join(chunks), assets
+
+
+def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True):
+    if heuristics and merge:
+        pages = ocr_text.remove_running_heads(pages)
+    if corrector:
+        corrector.prepare_corpus(pages)
+        pages = [corrector.correct_markdown(p)[0] for p in pages]
+    valid = corrector.is_valid_any_case if corrector else None
+    if heuristics and merge:
+        pages = unwrap_cross_page_paragraphs(pages, valid)
+    text, links = process_document_footnotes(pages, mode)
+    if heuristics:
+        text, _ = heuristic_cleanup_markdown(text, valid)
+    with publication(target) as staged:
+        staged.write_text(text, encoding="utf-8")
+        save_printable_html(text, staged.with_suffix(".html"), title, root)
+        save_epub(text, staged.with_suffix(".epub"), title, author, root)
+    print(f"GOTOWE! {target} + HTML + EPUB, powiązane przypisy: {links}")
+    return target
+
+
+def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
+                start_page: int = 1, end_page: int | None = None, title=None, author="",
+                use_dict=True, footnotes_mode="bottom", use_heuristics=True, gpu_index=None,
+                model_revision="default", refresh=False):
     import pypdfium2 as pdfium
-
-    work_dir = output_md.parent / f"{output_md.stem}_robocze"
-    pages_dir = work_dir / f"strony_{mode}"
-    tmp_img_dir = work_dir / "tmp_png"
-    pages_dir.mkdir(parents=True, exist_ok=True)
-    tmp_img_dir.mkdir(parents=True, exist_ok=True)
-
-    doc = pdfium.PdfDocument(str(input_pdf))
-    total_pages = len(doc)
-    p_start = max(1, start_page)
-    p_end = min(total_pages, end_page) if end_page else total_pages
-
-    mode_label = {
-        "vl": "PaddleOCR-VL (MAX JAKOŚĆ na GPU)",
-        "turbo": "PP-OCR (TURBO GPU + rekonstrukcja tabel)",
-        "cpu": f"PP-OCR (CPU, {threads} wątków, oneDNN=OFF + rekonstrukcja tabel)",
-    }[mode]
-
-    print("============================================================")
-    print(f"Tryb:   {mode_label}")
-    print(f"Plik:   {input_pdf.name} ({total_pages} stron)")
-    print(f"Zakres: strony {p_start}-{p_end}")
-    print("============================================================")
-
-    device = "cpu" if mode == "cpu" else check_paddle_gpu()
-    corrector = load_polish_corrector(Path(__file__).resolve().parent) if use_dict else None
-    page_md_files: list[Path] = []
-    t_begin = time.time()
-    done_this_run = 0
-
-    if mode == "vl":
-        pipeline = load_vl_pipeline(device)
-        render_scale = 2.5
-        for pno in range(p_start, p_end + 1):
-            page_md = pages_dir / f"str_{pno:04d}.md"
-            page_md_files.append(page_md)
-            if page_md.exists() and page_md.stat().st_size > 0:
-                if pno % 25 == 0 or pno == p_start or pno == p_end:
-                    print(f"[POMINIĘTO] Strona {pno}/{p_end} już gotowa")
+    import numpy as np
+    input_pdf, output_md = Path(input_pdf), Path(output_md)
+    cache_base = check_paths(input_pdf, output_md)
+    if threads < 1:
+        raise ValueError("Wymagana dodatnia liczba wątków.")
+    with closing(pdfium.PdfDocument(str(input_pdf))) as doc:
+        last = len(doc) if end_page is None else end_page
+        if not 1 <= start_page <= last <= len(doc):
+            raise ValueError(f"Zakres musi mieścić się w 1–{len(doc)}. Podano {start_page}–{last}.")
+        if start_page != 1 or last != len(doc):
+            output_md = output_md.with_name(f"{output_md.stem}_str_{start_page}-{last}.md")
+            check_paths(input_pdf, output_md)
+        device = "cpu" if mode == "cpu" else check_paddle_gpu(gpu_index)
+        scale = {"vl": 2.5, "turbo": 3.2, "cpu": 3.0}[mode]
+        settings = dict(mode=mode, device=device, lang="pl", scale=scale, detail=4.2,
+                        model=model_revision, processing=19, threads=threads,
+                        pir=PIR_AT_STARTUP)
+        cache = Checkpoints(input_pdf, cache_base, settings)
+        pages, model, errors = [], None, []
+        executed = 0
+        start = time.monotonic()
+        print(f"[PRACA] {cache.root} | {mode}, {device} | {settings['model']}")
+        ready = {} if refresh else {p: cache.read(p) for p in range(start_page, last + 1)}
+        pending = last - start_page + 1 - sum(raw is not None for raw in ready.values())
+        for page_no in range(start_page, last + 1):
+            raw = ready.pop(page_no, None)
+            if raw is not None:
+                pages.append(raw)
+                print(f"[POMINIĘTO] {page_no}/{last}")
                 continue
-
-            t0 = time.time()
-            img_path = tmp_img_dir / f"str_{pno:04d}.png"
-            pil_img = doc[pno - 1].render(scale=render_scale).to_pil().convert("RGB")
-            pil_img.save(img_path, format="PNG")
-            del pil_img
-
-            raw_out = tmp_img_dir / f"out_{pno:04d}"
-            raw_out.mkdir(parents=True, exist_ok=True)
-
-            pages_res = list(pipeline.predict(str(img_path)))
-            for res in pages_res:
-                res.save_to_markdown(save_path=str(raw_out))
-
-            md_parts = [
-                p.read_text(encoding="utf-8", errors="replace").strip()
-                for p in sorted(raw_out.rglob("*.md"))
-                if p.stat().st_size > 0
-            ]
-            page_text = "\n\n".join([x for x in md_parts if x])
-            n_fixed = 0
-            if corrector is not None and page_text:
-                page_text, n_fixed = corrector.correct_markdown(page_text)
-            page_md.write_text(page_text + "\n", encoding="utf-8")
-
-            try:
-                img_path.unlink(missing_ok=True)
-            except Exception:
-                pass
-            del pages_res
-            free_gpu_cache()
-            if pno % 10 == 0:
-                gc.collect()
-
-            done_this_run += 1
-            dt = time.time() - t0
-            avg = (time.time() - t_begin) / done_this_run
-            fix_txt = f" | popr. {n_fixed} sł." if n_fixed else ""
-            print(f"[OK VL] Strona {pno}/{p_end} | {len(page_text):4d} znaków{fix_txt} | {dt:.1f}s | pozostało ok. {format_eta(avg * (p_end - pno))}")
-    else:
-        ocr = load_ppocr_pipeline(device, threads)
-        render_scale = 3.2 if device != "cpu" else 3.0
-        hi_scale = 4.2  # ~300 DPI dla drobnego druku w przypisach (8pt) i tabelach!
-        tag = "TURBO" if device != "cpu" else "CPU"
-
-        def safe_predict(img):
-            nonlocal ocr
-            try:
-                return list(ocr.predict(img)) if hasattr(ocr, "predict") else ocr.ocr(img)
-            except NotImplementedError:
-                print("[INFO] Wykryto błąd PIR/oneDNN — przełączam silnik CPU w tryb kompatybilności...")
-                os.environ["FLAGS_enable_pir_api"] = "0"
-                os.environ["FLAGS_use_mkldnn"] = "0"
-                ocr = load_ppocr_pipeline("cpu", threads)
-                return list(ocr.predict(img)) if hasattr(ocr, "predict") else ocr.ocr(img)
-
-        for pno in range(p_start, p_end + 1):
-            page_md = pages_dir / f"str_{pno:04d}.md"
-            page_md_files.append(page_md)
-            if page_md.exists() and page_md.stat().st_size > 0:
-                if pno % 25 == 0 or pno == p_start or pno == p_end:
-                    print(f"[POMINIĘTO] Strona {pno}/{p_end} już gotowa")
-                continue
-
-            t0 = time.time()
-            pil_img = doc[pno - 1].render(scale=render_scale).to_pil().convert("RGB")
-            img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-            img_h = img_bgr.shape[0]
-
-            # 1. Wykryj tabele i rozpoznaj je komorka po komorce
-            detected_tables = detect_tables_with_cells(img_bgr)
-            table_bboxes = [tbl["bbox"] for tbl in detected_tables]
-            # 2. Wykryj samodzielne strzalki poziome/pionowe oraz kreske oddzielajaca przypisy dolne
-            detected_arrows = detect_standalone_arrows(img_bgr, exclude_bboxes=table_bboxes)
-            fn_rules = detect_footnote_rules(img_bgr, exclude_bboxes=table_bboxes)
-
-            # Jesli na stronie sa tabele lub przypisy (drobny druk 8-9pt), wyrenderuj 300 DPI dla ostrzejszego OCR!
-            hi_img_bgr = None
-            hi_ratio = 1.0
-            if detected_tables or fn_rules:
-                pil_hi = doc[pno - 1].render(scale=hi_scale).to_pil().convert("RGB")
-                hi_img_bgr = cv2.cvtColor(np.array(pil_hi), cv2.COLOR_RGB2BGR)
-                hi_ratio = hi_img_bgr.shape[0] / float(img_h)
-                del pil_hi
-
-            table_blocks: list[tuple[float, str]] = []
-            masked_img = img_bgr.copy() if (detected_tables or detected_arrows or fn_rules) else img_bgr
-            fn_hi_items: list[tuple[float, float, str]] = []
-
-            for fy, (fx, fy_i, fw, fh) in fn_rules:
-                table_blocks.append((fy, '<hr class="footnote-sep"/>'))
-                # Zamaskuj cala strefe przypisu ponizej kreski na obrazie bazowym i odczytaj ja w 300 DPI!
-                fn_y_start_base = min(img_h, fy_i + fh + 2)
-                masked_img[max(0, fy_i - 2):img_h, :] = 255
-                if hi_img_bgr is not None and fn_y_start_base < img_h - 10:
-                    hi_y0 = max(0, int(round(fn_y_start_base * hi_ratio)))
-                    fn_crop = hi_img_bgr[hi_y0:, :]
-                    if fn_crop.shape[0] >= 16:
-                        fn_clean = preprocess_for_ocr(fn_crop)
-                        fn_pad = 16
-                        fn_padded = cv2.copyMakeBorder(fn_clean, fn_pad, fn_pad, fn_pad, fn_pad, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                        fn_res = safe_predict(fn_padded)
-                        fn_boxes = extract_lines_with_boxes(fn_res)
-                        for cy, cx, ctxt in restore_visual_opening_quotes(fn_padded, fn_boxes):
-                            y_mapped = (hi_y0 + max(0.0, cy - fn_pad)) / hi_ratio
-                            x_mapped = max(0.0, cx - fn_pad) / hi_ratio
-                            fn_hi_items.append((y_mapped, x_mapped, ctxt))
-
-            for tbl in detected_tables:
-                tx0, ty0, tx1, ty1 = tbl["bbox"]
-                tbl_md = ocr_table_to_markdown(img_bgr, tbl, safe_predict, hi_img_bgr=hi_img_bgr, hi_ratio=hi_ratio)
-                table_blocks.append((float(ty0), tbl_md))
-                masked_img[max(0, ty0 - 2):min(img_h, ty1 + 2), max(0, tx0 - 2):min(img_bgr.shape[1], tx1 + 2)] = 255
-
-            for _ay, _ax, _asym, (ax, ay, aw, ah) in detected_arrows:
-                masked_img[max(0, ay - 2):min(img_h, ay + ah + 2), max(0, ax - 2):min(img_bgr.shape[1], ax + aw + 2)] = 255
-
-            if hi_img_bgr is not None:
-                del hi_img_bgr
-
-            # 3. Rozpoznaj tekst akapitowy po delikatnym wyostrzeniu i odszumieniu + wizualne odtwarzanie cudzyslowow „
-            body_ocr_img = preprocess_for_ocr(masked_img)
-            res = safe_predict(body_ocr_img)
-            body_boxes = extract_lines_with_boxes(res)
-            items = restore_visual_opening_quotes(body_ocr_img, body_boxes)
-            items.extend(fn_hi_items)
-            for ay, ax, asym, _abbox in detected_arrows:
-                items.append((ay, ax, asym))
-
-            md_page_text = assemble_page_markdown(items, img_h, table_blocks=table_blocks)
-            if md_page_text and "footnote-sep" in md_page_text:
-                md_page_text, _ = process_document_footnotes([md_page_text], footnotes_mode="bottom")
-                md_page_text = md_page_text.strip()
-            n_fixed = 0
-            if corrector is not None and md_page_text:
-                md_page_text, n_fixed = corrector.correct_markdown(md_page_text)
-            page_md.write_text(md_page_text + "\n", encoding="utf-8")
-
-            done_this_run += 1
-            dt = time.time() - t0
-            avg = (time.time() - t_begin) / done_this_run
-            extra_info = ""
-            if detected_tables:
-                extra_info += f" | {len(detected_tables)} tab."
-            if detected_arrows:
-                extra_info += f" | {len(detected_arrows)} strz."
-            if n_fixed:
-                extra_info += f" | popr. {n_fixed} sł."
-            print(f"[OK {tag}] Strona {pno}/{p_end} | {len(items):2d} elem.{extra_info} | {dt:.2f}s | pozostało ok. {format_eta(avg * (p_end - pno))}")
-
-            if pno % 20 == 0:
-                if device != "cpu":
-                    free_gpu_cache()
-                gc.collect()
-
-    doc.close()
-
-    all_pages = [
-        p.read_text(encoding="utf-8", errors="replace").strip()
-        for p in page_md_files
-        if p.exists() and p.stat().st_size > 0
-    ]
-    if use_heuristics and len(all_pages) > 1:
-        all_pages = unwrap_cross_page_paragraphs(all_pages)
-    full_md, n_fn_linked = process_document_footnotes(all_pages, footnotes_mode=footnotes_mode)
-    if use_heuristics:
-        lookup_fn = corrector.is_valid_any_case if corrector is not None else None
-        full_md, n_heur = heuristic_cleanup_markdown(full_md, is_valid_word_fn=lookup_fn)
-        if n_heur:
-            print(f"[HEURYSTYKA] Wyczyszczono {n_heur} bloków tekstu (spacje, interpunkcja, cudzysłowy, dywizy)")
-    if n_fn_linked:
-        mode_desc = "na końcu pliku (klikalne łącza)" if footnotes_mode == "end" else "na dole strony (klikalne łącza)"
-        print(f"[PRZYPISY] Połączono {n_fn_linked} odnośników w indeksie górnym -> tryb: {mode_desc}")
-    output_md.write_text(full_md, encoding="utf-8")
-
-    out_html = output_md.with_suffix(".html")
-    out_epub = output_md.with_suffix(".epub")
-    save_printable_html(full_md, out_html, title=title)
-    save_epub(full_md, out_epub, title=title, author=author)
-
-    print("\n============================================================")
-    print("GOTOWE! Wygenerowane pliki:")
-    print(f"  1) Tekst (Markdown): {output_md.name}")
-    print(f"  2) Do druku / PDF:   {out_html.name}  (otwórz w Edge/Chrome -> Ctrl+P -> Zapisz jako PDF)")
-    print(f"  3) E-book (Kindle):  {out_epub.name}")
-    print("============================================================")
+            if model is None:
+                if mode == "vl":
+                    model = load_vl_pipeline(device)
+                else:
+                    if device == "cpu":
+                        for flag in ("FLAGS_use_mkldnn", "FLAGS_enable_mkldnn", "FLAGS_use_onednn"):
+                            os.environ[flag] = "0"
+                    model = load_ppocr_pipeline(device, threads)
+            image = render_page(doc, page_no, scale)
+            assets = {}
+            if mode != "vl":
+                def predict(im):
+                    nonlocal model, device
+                    try:
+                        return list(model.predict(im))
+                    except NotImplementedError:
+                        if device == "cpu":
+                            raise
+                        warnings.warn(f"Strona {page_no}: niedostępna operacja GPU. Ponawiam na CPU.")
+                        device = "cpu"
+                        model = load_ppocr_pipeline(device, threads)
+                        return list(model.predict(im))
+            with closing(image):
+                if mode == "vl":
+                    raw, assets = vl_page(model, image, cache, output_md.parent)
+                else:
+                    raw = pp_page(doc, page_no, image, predict)
+                state = "ok" if raw.strip() else "blank"
+                if state == "blank" and (np.array(image.convert("L")) < 180).sum() > 30:
+                    state = "unread"
+                    errors.append(page_no)
+            # Nie ponawiaj z cache GPU stron odczytanych po awaryjnej zmianie urządzenia.
+            cache.write(page_no, raw, device, state if device == settings["device"] else "fallback", assets)
+            pages.append(raw)
+            executed += 1
+            if mode == "vl" or (device != "cpu" and executed % 20 == 0):
+                free_gpu_cache()
+            dt = time.monotonic() - start
+            print(f"[{state}] {page_no}/{last}, {device}, {len(raw)} znaków, ETA {format_eta(dt / executed * (pending-executed))}")
+        if errors:
+            raise RuntimeError(f"Nie odczytano stron z widoczną treścią: {errors}. Zachowano poprawne strony.")
+        if digest(input_pdf) != cache.identity["source"]:
+            raise RuntimeError("Dokument zmienił się w czasie przetwarzania.")
+    del model
+    gc.collect()
+    corrector = load_polish_corrector(Path(__file__).parent) if use_dict else None
+    if use_dict and corrector is None:
+        raise RuntimeError("Brak słownika. Pobierz słowniki lub użyj --no-dict.")
+    return finalize(pages, output_md, corrector, use_heuristics, footnotes_mode,
+                    title or input_pdf.stem, author, output_md.parent)
 
 
-def _strip_existing_fn_links(md_text: str) -> str:
-    """Usuwa wczesniejsze linki fn-ref/fn-back przed ponownym przeliczeniem trybu przypisow."""
-    return _strip_fn_links_idempotent(md_text)
+def _strip_existing_fn_links(md_text):
+    return ocr_text.strip_links(md_text)
 
 
-def run_fix_existing_file(
-    input_md: Path,
-    footnotes_mode: str = "bottom",
-    use_heuristics: bool = True,
-    title: str = "Sprawne zarządzanie organizacją",
-    author: str = "Witold Kieżun",
-) -> None:
-    base_dir = Path(__file__).resolve().parent
-    corrector = load_polish_corrector(base_dir)
-    if corrector is None:
-        print("[BŁĄD] Nie udało się załadować polskiego słownika odmian.")
-        return
-    raw_text = _strip_existing_fn_links(input_md.read_text(encoding="utf-8", errors="replace"))
-    t0 = time.time()
-    fn_text, n_fn = process_document_footnotes([raw_text], footnotes_mode=footnotes_mode)
-    n_heur = 0
-    if use_heuristics:
-        fn_text, n_heur = heuristic_cleanup_markdown(fn_text, is_valid_word_fn=corrector.is_valid_any_case)
-    fixed_text, n_fixed = corrector.correct_markdown(fn_text)
-    if use_heuristics:
-        fixed_text, n_heur2 = heuristic_cleanup_markdown(fixed_text, is_valid_word_fn=corrector.is_valid_any_case)
-        n_heur += n_heur2
+def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristics=True,
+                          title=None, author="", use_dict=True, output=None):
+    corrector = load_polish_corrector(Path(__file__).parent) if use_dict else None
+    if use_dict and corrector is None:
+        raise RuntimeError("Brak polskiego słownika. Użyj --no-dict albo pobierz słowniki.")
     suffix = "_popr_koniec" if footnotes_mode == "end" else "_popr"
-    out_md = input_md.with_name(f"{input_md.stem}{suffix}.md")
-    out_html = out_md.with_suffix(".html")
-    out_epub = out_md.with_suffix(".epub")
-    out_md.write_text(fixed_text, encoding="utf-8")
-    save_printable_html(fixed_text, out_html, title=title)
-    save_epub(fixed_text, out_epub, title=title, author=author)
-    print(f"\n[GOTOWE] Poprawiono {n_fixed} słów, {n_fn} przypisów, heurystyka: {n_heur} bloków ({time.time() - t0:.2f}s)")
-    print(f"  Słowniki: {corrector.source_name}")
-    print(f"  Przypisy: {'klikalne na końcu pliku' if footnotes_mode == 'end' else 'na dole strony'}")
-    print(f"  1) Tekst (Markdown): {out_md.name}")
-    print(f"  2) Do druku / PDF:   {out_html.name}")
-    print(f"  3) E-book (Kindle):  {out_epub.name}")
+    target = check_paths(input_md, output or input_md.with_name(input_md.stem + suffix + ".md"))
+    raw = input_md.read_text(encoding="utf-8-sig")
+    return finalize([raw], target, corrector, use_heuristics, footnotes_mode,
+                    title or input_md.stem, author, input_md.parent, merge=False)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Uniwersalny OCR PDF z polskim słownikiem odmian i przypisami")
-    parser.add_argument("--probe-bat", type=Path, default=None, help="Wykryj sprzęt i zapisz zmienne do pliku .bat")
-    parser.add_argument("--download-dicts", action="store_true", help="Pobierz wszystkie polskie słowniki odmian do slownik_pl/")
-    parser.add_argument("--run", type=Path, default=None, help="Ścieżka do pliku PDF do przetworzenia")
-    parser.add_argument("--fix-file", type=Path, default=None, help="Popraw istniejący plik .md słownikiem i odśwież .html/.epub")
-    parser.add_argument("--mode", choices=["vl", "turbo", "cpu"], default="cpu")
-    parser.add_argument("--footnotes", choices=["bottom", "end"], default="bottom", help="bottom = na dole strony, end = klikalne na końcu pliku")
+def main():
+    parser = argparse.ArgumentParser(description="OCR-Skrypt v19 — polskie książki i przypisy")
+    parser.add_argument("--version", action="version", version="OCR-Skrypt v19")
+    tasks = parser.add_mutually_exclusive_group(required=True)
+    tasks.add_argument("--probe-bat", type=Path)
+    tasks.add_argument("--download-dicts", action="store_true")
+    tasks.add_argument("--fix-file", type=Path)
+    tasks.add_argument("--run", type=Path)
+    parser.add_argument("--mode", choices=["cpu", "turbo", "vl"], default="cpu")
+    parser.add_argument("--footnotes", choices=["bottom", "end"], default="bottom")
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--start", type=int, default=1)
-    parser.add_argument("--end", type=int, default=None)
-    parser.add_argument("--no-dict", action="store_true", help="Wyłącz automatyczną korektę słownikową")
-    parser.add_argument("--no-heuristics", action="store_true", help="Wyłącz przetwarzanie heurystyczne (jak w Calibre)")
-    parser.add_argument("-o", "--output", type=Path, default=None)
+    parser.add_argument("--end", type=int)
+    parser.add_argument("--gpu-index", type=int)
+    parser.add_argument("--model-revision", default="default", help="Zmień po ręcznej zmianie wag modelu")
+    parser.add_argument("--refresh", action="store_true", help="Wykonaj ponownie odczyt stron")
+    parser.add_argument("--no-dict", action="store_true")
+    parser.add_argument("--no-heuristics", action="store_true")
+    parser.add_argument("--title")
+    parser.add_argument("--author", default="")
+    parser.add_argument("-o", "--output", type=Path)
     args = parser.parse_args()
-
-    if args.probe_bat is not None:
+    if args.probe_bat:
         run_probe_and_write_bat(args.probe_bat)
-        return
-
-    if args.download_dicts:
-        download_all_polish_dicts(Path(__file__).resolve().parent)
-        return
-
-    if args.fix_file is not None:
-        run_fix_existing_file(
-            args.fix_file,
-            footnotes_mode=args.footnotes,
-            use_heuristics=(not args.no_heuristics),
-        )
-        return
-
-    if args.run is not None:
-        suffix_map = {"vl": "OCR_VL", "turbo": "OCR_Turbo", "cpu": "OCR_CPU"}
-        out_md = args.output or args.run.with_name(f"{args.run.stem}_{suffix_map[args.mode]}.md")
-        run_ocr_job(
-            args.run, out_md, args.mode, args.threads, args.start, args.end,
-            use_dict=(not args.no_dict),
-            footnotes_mode=args.footnotes,
-            use_heuristics=(not args.no_heuristics),
-        )
-        return
-
-    parser.print_help()
+    elif args.download_dicts:
+        if not download_all_polish_dicts(Path(__file__).parent):
+            return 2
+    else:
+        options = dict(footnotes_mode=args.footnotes, use_heuristics=not args.no_heuristics,
+                       title=args.title, author=args.author, use_dict=not args.no_dict)
+        if args.fix_file:
+            run_fix_existing_file(args.fix_file, output=args.output, **options)
+        else:
+            suffix = {"vl": "OCR_VL", "turbo": "OCR_Turbo", "cpu": "OCR_CPU"}[args.mode]
+            target = args.output or args.run.with_name(f"{args.run.stem}_{suffix}.md")
+            run_ocr_job(args.run, target, args.mode, args.threads, args.start, args.end,
+                        gpu_index=args.gpu_index, model_revision=args.model_revision,
+                        refresh=args.refresh, **options)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except Exception as exc:
+        print(f"[BŁĄD] {type(exc).__name__}: {exc}", file=sys.stderr)
+        sys.exit(1)

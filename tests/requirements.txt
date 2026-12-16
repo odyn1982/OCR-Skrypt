@@ -1,0 +1,4 @@
+-r ../requirements_tools.txt
+pypdfium2==5.15.2
+opencv-contrib-python==4.10.0.84
+numpy==2.3.5

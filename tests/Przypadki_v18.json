@@ -1,0 +1,416 @@
+{
+  "schemaVersion": 1,
+  "source": "ocr_silnik.py v18",
+  "sha256": "cd19cb71a2f0c42c01e5ff0f84549e56e922213b158176f898bfef1f4c968756",
+  "usage": "Każdy przypadek jest niezależny. observedV18 to wynik funkcji źródłowej na podanym wejściu, czasem znormalizowany według opisu operacji. expected to wymaganie dla nowego programu. lexicon oznacza wyłącznie mały słownik testowy. Zachowaj oryginalne reguły i listy T1/T2.",
+  "operations": {
+    "heuristics": "heuristic_cleanup_markdown bez słownika. Porównaj tekst.",
+    "dictionary": "PolishOCRCorrector.correct_markdown z podanym słownikiem. Porównaj tekst.",
+    "corpus": "Kolejne wywołania correct_markdown na jednym korektorze. Numery stron od 1. V18 pomija cachedPages, nowa wersja odtwarza z nich statystyki. Porównaj tekst ostatniej strony.",
+    "callout": "_inject_callout_in_text z jednym przypisem. W wyniku zastąp klikalny indeks jego numerem w nawiasach kwadratowych. Słownik pomocniczy dotyczy nowej wersji.",
+    "reimport": "Wejście wygenerowane w v18 z dwóch stron w trybie bottom. Jak w run_fix_existing_file usuń opakowania łączy v18 i wykonaj process_document_footnotes na jednym pliku. W nowej wersji rozpoznaj sekcje przed zmianami. Porównaj kolejność wystąpień fragmentów tekstu głównego i liczby odsyłaczy, not oraz powrotów.",
+    "assembly": "assemble_page_markdown. Elementy w kolejności [y, x, tekst], współrzędne w pikselach. separatorY wskazuje pozycję kreski przypisów lub null. Sprawdź obecność search w tekście.",
+    "join": "unwrap_cross_page_paragraphs. Porównaj listę bloków po scaleniu. Słownik pomocniczy dotyczy nowej wersji.",
+    "typography": "apply_polish_html_typography. Znormalizuj zapis encji przy porównaniu.",
+    "quotePlacement": "_insert_opening_quote_at_rel_x. Porównaj tekst po wstawieniu znaku."
+  },
+  "cases": [
+    {
+      "id": "H01",
+      "operation": "heuristics",
+      "input": {
+        "text": "Wiem, ze już jest tepiej."
+      },
+      "observedV18": "Wiem, że już jest lepiej.",
+      "expected": "Wiem, że już jest lepiej.",
+      "decision": "zachowaj",
+      "reason": "Korekta kontekstowa i reguła dokładna."
+    },
+    {
+      "id": "H02",
+      "operation": "heuristics",
+      "input": {
+        "text": "Zródio: ,,Tekst\""
+      },
+      "observedV18": "Źródło: „Tekst”",
+      "expected": "Źródło: „Tekst”",
+      "decision": "zachowaj",
+      "reason": "Rozpoznaj etykietę oraz parę cudzysłowów przed korektą spacji."
+    },
+    {
+      "id": "H03",
+      "operation": "heuristics",
+      "input": {
+        "text": "Został, ze względu na stan drogi."
+      },
+      "observedV18": "Został, ze względu na stan drogi.",
+      "expected": "Został, ze względu na stan drogi.",
+      "decision": "zachowaj",
+      "reason": "Zachowaj przyimek."
+    },
+    {
+      "id": "H04",
+      "operation": "heuristics",
+      "input": {
+        "text": "<code>tepiej</code>"
+      },
+      "observedV18": "<code>lepiej</code>",
+      "expected": "<code>tepiej</code>",
+      "decision": "popraw",
+      "reason": "Chroń zawartość kodu."
+    },
+    {
+      "id": "H05",
+      "operation": "heuristics",
+      "input": {
+        "text": "[tepiej](https://domena.pl/tepiej)"
+      },
+      "observedV18": "[lepiej](https://domena.pl/lepiej)",
+      "expected": "[lepiej](https://domena.pl/tepiej)",
+      "decision": "popraw",
+      "reason": "Popraw tylko widoczną etykietę odsyłacza."
+    },
+    {
+      "id": "H06",
+      "operation": "heuristics",
+      "input": {
+        "text": "| --- | :---: |"
+      },
+      "observedV18": "| --- | :---: |",
+      "expected": "| --- | :---: |",
+      "decision": "zachowaj",
+      "reason": "Zachowaj separator tabeli Markdown."
+    },
+    {
+      "id": "D01",
+      "operation": "dictionary",
+      "input": {
+        "text": "rozwiazanje tepiej IBM dr",
+        "lexicon": [
+          "rozwiązanie",
+          "lepiej"
+        ]
+      },
+      "observedV18": "rozwiązanie lepiej IBM dr",
+      "expected": "rozwiązanie lepiej IBM dr",
+      "decision": "zachowaj",
+      "reason": "Sprawdź jednocześnie j→i, a→ą, wyjątek, skrót i akronim."
+    },
+    {
+      "id": "D02",
+      "operation": "dictionary",
+      "input": {
+        "text": "Hydro-Québec",
+        "lexicon": [
+          "Hydro-Québec",
+          "quebec"
+        ]
+      },
+      "observedV18": "Hydro-Quebec",
+      "expected": "Hydro-Québec",
+      "decision": "popraw",
+      "reason": "Sprawdź pełną chronioną nazwę przed usuwaniem akcentów."
+    },
+    {
+      "id": "D03",
+      "operation": "dictionary",
+      "input": {
+        "text": "Boole'a",
+        "lexicon": [
+          "Boole'a",
+          "boolę"
+        ]
+      },
+      "observedV18": "Boolę'a",
+      "expected": "Boole'a",
+      "decision": "popraw",
+      "reason": "Sprawdź całe hasło z apostrofem przed korektą jego części."
+    },
+    {
+      "id": "D04",
+      "operation": "dictionary",
+      "input": {
+        "text": "<code>tepiej</code>",
+        "lexicon": [
+          "lepiej"
+        ]
+      },
+      "observedV18": "<code>lepiej</code>",
+      "expected": "<code>tepiej</code>",
+      "decision": "popraw",
+      "reason": "Korektor słownikowy także musi omijać kod."
+    },
+    {
+      "id": "D05",
+      "operation": "corpus",
+      "input": {
+        "pages": [
+          "lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu",
+          "ladu"
+        ],
+        "lexicon": [
+          "ładu",
+          "lądu"
+        ],
+        "cachedPages": []
+      },
+      "observedV18": "lądu",
+      "expected": "lądu",
+      "decision": "zachowaj",
+      "reason": "Porównuj wynik ostatniej strony. Zlicz wszystkie surowe strony wybranego zakresu, także te odczytane z pamięci podręcznej."
+    },
+    {
+      "id": "D06",
+      "operation": "corpus",
+      "input": {
+        "pages": [
+          "lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu lądu",
+          "ladu"
+        ],
+        "lexicon": [
+          "ładu",
+          "lądu"
+        ],
+        "cachedPages": [
+          1
+        ]
+      },
+      "observedV18": "ładu",
+      "expected": "lądu",
+      "decision": "popraw",
+      "reason": "Porównuj wynik ostatniej strony. Zlicz wszystkie surowe strony wybranego zakresu, także te odczytane z pamięci podręcznej."
+    },
+    {
+      "id": "F01",
+      "operation": "callout",
+      "input": {
+        "text": "demokratyzacji6.",
+        "footnoteNumber": "16",
+        "lexicon": []
+      },
+      "observedV18": "demokratyzacji[16].",
+      "expected": "demokratyzacji[16].",
+      "decision": "zachowaj",
+      "reason": "Jedyny pasujący przypis na stronie. Brak przypisu 6."
+    },
+    {
+      "id": "F02",
+      "operation": "callout",
+      "input": {
+        "text": "Tabela 6. 1965. s. 16.",
+        "footnoteNumber": "16",
+        "lexicon": []
+      },
+      "observedV18": "Tabela 6. 1965. s. 16.",
+      "expected": "Tabela 6. 1965. s. 16.",
+      "decision": "zachowaj",
+      "reason": "Chroń numer tabeli, rok i odwołanie do strony."
+    },
+    {
+      "id": "F03",
+      "operation": "callout",
+      "input": {
+        "text": "oryginalnel2.",
+        "footnoteNumber": "12",
+        "lexicon": [
+          "oryginalne"
+        ]
+      },
+      "observedV18": "oryginalnel[12].",
+      "expected": "oryginalne[12].",
+      "decision": "popraw",
+      "reason": "W próbce słowo bazowe to „oryginalne”. Rozważ l2 przed samą końcową cyfrą."
+    },
+    {
+      "id": "F04",
+      "operation": "callout",
+      "input": {
+        "text": "oryginalneI2.",
+        "footnoteNumber": "12",
+        "lexicon": [
+          "oryginalne"
+        ]
+      },
+      "observedV18": "oryginalneI[12].",
+      "expected": "oryginalne[12].",
+      "decision": "popraw",
+      "reason": "W próbce słowo bazowe to „oryginalne”. Rozważ I2 przed samą końcową cyfrą."
+    },
+    {
+      "id": "F05",
+      "operation": "reimport",
+      "input": {
+        "markdown": "Pierwszy tekst<a class=\"fn-ref\" id=\"fnref-1\" href=\"#fn-1\"><sup>1</sup></a>.\n\n<hr class=\"footnote-sep\"/>\n\n<section class=\"footnotes-sec\">\n  <div class=\"fn-entry\"><span class=\"fn-num\">1.</span> <aside class=\"footnote-body\" id=\"fn-1\">Nota pierwsza.</aside> <a class=\"fn-back\" href=\"#fnref-1\" title=\"Powrót do tekstu\">&#8617;</a></div>\n</section>\n\nDrugi tekst<a class=\"fn-ref\" id=\"fnref-2\" href=\"#fn-2\"><sup>2</sup></a>.\n\n<hr class=\"footnote-sep\"/>\n\n<section class=\"footnotes-sec\">\n  <div class=\"fn-entry\"><span class=\"fn-num\">2.</span> <aside class=\"footnote-body\" id=\"fn-2\">Nota druga.</aside> <a class=\"fn-back\" href=\"#fnref-2\" title=\"Powrót do tekstu\">&#8617;</a></div>\n</section>\n",
+        "mode": "bottom"
+      },
+      "observedV18": {
+        "bodyFragments": [
+          "Pierwszy tekst"
+        ],
+        "linked": 1,
+        "notes": 2,
+        "returns": 1
+      },
+      "expected": {
+        "bodyFragments": [
+          "Pierwszy tekst",
+          "Drugi tekst"
+        ],
+        "linked": 2,
+        "notes": 2,
+        "returns": 2
+      },
+      "decision": "popraw",
+      "reason": "Wczytaj jeden gotowy plik MD. Zachowaj oba fragmenty tekstu we właściwej kolejności, obie noty i odsyłacze w obu kierunkach."
+    },
+    {
+      "id": "F06",
+      "operation": "reimport",
+      "input": {
+        "markdown": "Pierwszy tekst<a class=\"fn-ref\" id=\"fnref-1\" href=\"#fn-1\"><sup>1</sup></a>.\n\n<hr class=\"footnote-sep\"/>\n\n<section class=\"footnotes-sec\">\n  <div class=\"fn-entry\"><span class=\"fn-num\">1.</span> <aside class=\"footnote-body\" id=\"fn-1\">Nota pierwsza.</aside> <a class=\"fn-back\" href=\"#fnref-1\" title=\"Powrót do tekstu\">&#8617;</a></div>\n</section>\n\nDrugi tekst<a class=\"fn-ref\" id=\"fnref-2\" href=\"#fn-2\"><sup>2</sup></a>.\n\n<hr class=\"footnote-sep\"/>\n\n<section class=\"footnotes-sec\">\n  <div class=\"fn-entry\"><span class=\"fn-num\">2.</span> <aside class=\"footnote-body\" id=\"fn-2\">Nota druga.</aside> <a class=\"fn-back\" href=\"#fnref-2\" title=\"Powrót do tekstu\">&#8617;</a></div>\n</section>\n",
+        "mode": "end"
+      },
+      "observedV18": {
+        "bodyFragments": [
+          "Pierwszy tekst"
+        ],
+        "linked": 1,
+        "notes": 2,
+        "returns": 1
+      },
+      "expected": {
+        "bodyFragments": [
+          "Pierwszy tekst",
+          "Drugi tekst"
+        ],
+        "linked": 2,
+        "notes": 2,
+        "returns": 2
+      },
+      "decision": "popraw",
+      "reason": "Wczytaj jeden gotowy plik MD. Zachowaj oba fragmenty tekstu we właściwej kolejności, obie noty i odsyłacze w obu kierunkach."
+    },
+    {
+      "id": "S01",
+      "operation": "assembly",
+      "input": {
+        "height": 1000,
+        "itemsYxt": [
+          [
+            200,
+            30,
+            "Tekst główny."
+          ],
+          [
+            940,
+            30,
+            "1 Początek noty"
+          ],
+          [
+            965,
+            30,
+            "ciąg dalszy noty."
+          ]
+        ],
+        "separatorY": 900,
+        "search": "ciąg dalszy noty."
+      },
+      "observedV18": false,
+      "expected": true,
+      "decision": "popraw",
+      "reason": "Treść przypisu poniżej 95% wysokości strony ma pozostać."
+    },
+    {
+      "id": "S02",
+      "operation": "assembly",
+      "input": {
+        "height": 1000,
+        "itemsYxt": [
+          [
+            110,
+            20,
+            "WPROWADZENIE"
+          ],
+          [
+            230,
+            20,
+            "Treść."
+          ]
+        ],
+        "separatorY": null,
+        "search": "WPROWADZENIE"
+      },
+      "observedV18": false,
+      "expected": true,
+      "decision": "popraw",
+      "reason": "Nie usuwaj tytułu na podstawie samego położenia i wersalików."
+    },
+    {
+      "id": "S03",
+      "operation": "join",
+      "input": {
+        "pages": [
+          "biało-",
+          "czerwony"
+        ],
+        "lexicon": [
+          "biało-czerwony",
+          "rozwiązanie"
+        ]
+      },
+      "observedV18": [
+        "białoczerwony"
+      ],
+      "expected": [
+        "biało-czerwony"
+      ],
+      "decision": "popraw",
+      "reason": "Zachowaj dywiz w złożeniu."
+    },
+    {
+      "id": "S04",
+      "operation": "join",
+      "input": {
+        "pages": [
+          "rozwią-",
+          "zanie"
+        ],
+        "lexicon": [
+          "biało-czerwony",
+          "rozwiązanie"
+        ]
+      },
+      "observedV18": [
+        "rozwiązanie"
+      ],
+      "expected": [
+        "rozwiązanie"
+      ],
+      "decision": "zachowaj",
+      "reason": "Połącz fragmenty wyrazu podzielonego między strony."
+    },
+    {
+      "id": "T01",
+      "operation": "typography",
+      "input": {
+        "html": "<p>– Idę w las i w góry.</p>"
+      },
+      "observedV18": "<p class=\"dash-item\"><span class=\"dash-mark\">–</span>Idę w&#160;las i&#160;w&#160;góry.</p>",
+      "expected": "<p class=\"dash-item\"><span class=\"dash-mark\">–</span>Idę w&#160;las i&#160;w&#160;góry.</p>",
+      "decision": "zachowaj",
+      "reason": "Porównuj równoważne drzewo HTML i twarde spacje."
+    },
+    {
+      "id": "Q01",
+      "operation": "quotePlacement",
+      "input": {
+        "text": "nastawienia na pracownika” dotyczące",
+        "relativeX": 0.0
+      },
+      "observedV18": "„nastawienia na pracownika” dotyczące",
+      "expected": "„nastawienia na pracownika” dotyczące",
+      "decision": "zachowaj",
+      "reason": "Sprawdza tylko wstawienie znaku w znanej pozycji. Detekcja na obrazie wymaga oddzielnej próby."
+    }
+  ]
+}
