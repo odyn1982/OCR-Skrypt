@@ -1,18 +1,16 @@
-PELNY PAKIET OCR POD WINDOWS v16 (NAPRAWIONE „ W PRZYPISACH 300 DPI + KOREKTA j->i)
-===================================================================================
+PELNY PAKIET OCR POD WINDOWS v17 (WZMOCNIONE WYKRYWANIE „ W PRZYPISACH 300 DPI)
+==============================================================================
 
-CO POPRAWIONO W v16:
-1. Naprawiono brak otwierajacego cudzyslowu „ w przypisach 300 DPI (np. „nastawienia na pracownika”):
-   - W v14-v15 przy gestej interlinii przypisow w 300 DPI wycinek wiersza lapal gorny fragment
-     liter z kolejnego wiersza ponizej, co blokowalo detektor wizualny znaku „.
-   - W v16 detektor find_visual_opening_quotes_in_line() izoluje wylacznie srodkowe pasmo
-     wysokosci (x-height) biezacego wiersza i ignoruje piksele z wierszy sasiednich —
-     odtwarza „nastawienia na pracownika” niezaleznie od skali (180-350 DPI) i luznych ramek OCR.
-2. Dodano regule j -> i w korektorze slownikowym (automatycznie naprawia bledy typu
-   "rozwiązanje" -> "rozwiązanie").
-3. Zachowane wszystkie wczesniejsze poprawki (wyrownana czcionka naglowkow skosnych w EPUB,
-   korekta Zródio->Źródło, ranking czestosci slow, 300 DPI przypisy/tabele, heurystyka Calibre).
+CO POPRAWIONO W v17:
+1. Wzmocniono detektor wizualny polskiego dolnego cudzyslowu „ (find_visual_opening_quotes_in_line):
+   - wyzszy prog jasnosci (< 205 zamiast < 180) dla jasniejszych/wyostrzonych pikseli skanu,
+   - tolerancja na 1-2 px nawisu szeryfu sasiedniej litery oraz ciasniejsze odstepy przed znakiem „,
+   - szerszy lewy margines wycinka (1.6x wysokosci wiersza) na wypadek, gdy PaddleOCR rozbije
+     wiersz na osobne ramki dokladnie w miejscu cudzyslowu „.
+2. Zachowane wszystkie wczesniejsze poprawki v1-v16 (korekta j->i rozwiazanje->rozwiązanie,
+   wyrownana czcionka naglowkow skosnych w EPUB, korekta Zródio->Źródło, ranking czestosci
+   slownika PL, 300 DPI dla przypisow i tabel, heurystyka Calibre, klikalne przypisy).
 
 WAZNE PRZY PONOWNYM TESTOWANIU STRONY 154:
 - Rozpakuj paczke z nadpisaniem plikow, USUN folder "test_ryzen_str_154_robocze"
-  i uruchom ponownie test strony 154 (odtwarzanie „ analizuje obraz PDF podczas OCR).
+  i uruchom ponownie test strony 154.

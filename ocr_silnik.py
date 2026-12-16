@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v16 (naprawione wizualne wykrywanie „ w przypisach 300 DPI + korekta j->i rozwiazanje + wyrownany EPUB):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v17 (wzmocnione wykrywanie „ przy podziale wiersza przez OCR i jasniejszych pikselach + 300 DPI + slowniki + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -1692,7 +1692,7 @@ def find_visual_opening_quotes_in_line(
     h, w = line_gray.shape
     if h < 10 or w < 30:
         return []
-    bw = (line_gray < 180).astype(np.uint8)
+    bw = (line_gray < 205).astype(np.uint8)
     row_proj = bw.sum(axis=1)
     max_p = int(row_proj.max())
     if max_p < 5:
@@ -1745,9 +1745,9 @@ def find_visual_opening_quotes_in_line(
 
     n, _lab, st, _ = cv2.connectedComponentsWithStats(bw_line, connectivity=8)
     low_marks = []
-    min_cy = rel_xh_top + int(round(0.42 * xh))
-    max_cy = rel_xh_bot + max(1, int(round(0.15 * xh)))
-    max_cy_bot = rel_xh_bot + max(3, int(round(0.42 * xh)))
+    min_cy = rel_xh_top + int(round(0.36 * xh))
+    max_cy = rel_xh_bot + max(2, int(round(0.20 * xh)))
+    max_cy_bot = rel_xh_bot + max(4, int(round(0.55 * xh)))
 
     for i in range(1, n):
         cx, cy, cw, ch, area = st[i]
@@ -1757,13 +1757,13 @@ def find_visual_opening_quotes_in_line(
             continue
         if (cy + ch) > max_cy_bot:
             continue
-        if not (max(2, int(0.22 * xh)) <= ch <= max(5, int(0.95 * xh))):
+        if not (max(2, int(0.18 * xh)) <= ch <= max(6, int(1.05 * xh))):
             continue
         if cw > max(6, int(1.8 * xh)):
             continue
         # Czysto nad znakiem w gornej polowie x-height TEGO wiersza (nie siega wiersza wyzej)
         above = bw_line[rel_xh_top:upper_lim, cx:cx + cw]
-        if above.size > 0 and above.sum() > 0:
+        if above.size > 0 and above.sum() > 2:
             continue
         low_marks.append((int(cx), int(cy), int(cw), int(ch), int(area)))
 
@@ -1787,14 +1787,14 @@ def find_visual_opening_quotes_in_line(
         gx0 = min(m[0] for m in cl)
         gx1 = max(m[0] + m[2] for m in cl)
         gw = gx1 - gx0
-        is_double = (len(cl) >= 2 and gw <= 1.8 * xh) or (
-            len(cl) == 1 and max(4, int(0.50 * xh)) <= gw <= 1.6 * xh
+        is_double = (len(cl) >= 2 and gw <= 2.0 * xh) or (
+            len(cl) == 1 and max(3, int(0.35 * xh)) <= gw <= 1.7 * xh
         )
         if not is_double:
             continue
 
         # Bezposrednio po prawej musi stac pelna litera (gorna czesc x-height)
-        right_search_end = min(w, gx1 + max(3, int(round(0.55 * xh))))
+        right_search_end = min(w, gx1 + max(4, int(round(0.75 * xh))))
         right_upper = bw_line[rel_xh_top:upper_lim, gx1:right_search_end]
         if right_upper.size == 0 or right_upper.sum() < 2:
             continue
@@ -1805,7 +1805,7 @@ def find_visual_opening_quotes_in_line(
             left_ok = True
         else:
             left_gap = gx0 - int(left_ink_cols[-1]) - 1
-            if left_gap >= max(2, int(round(0.25 * xh))):
+            if left_gap >= max(1, int(round(0.18 * xh))):
                 left_ok = True
             else:
                 # Nawias otwierajacy '(' jest waski i siega ponizej linii bazowej (rel_xh_bot + 1),
@@ -1899,7 +1899,7 @@ def restore_visual_opening_quotes(
         for close_pos in unmatched_close_pos:
             cur_t = texts[idx]
             lh = max(12, int(round(y1 - y0)))
-            pad_l = min(int(x0), max(10, int(round(0.9 * lh))))
+            pad_l = min(int(x0), max(16, int(round(1.6 * lh))))
             cy0 = max(0, int(round(y0)) - 2)
             cy1 = min(H, int(round(y1)) + 3)
             cx0 = max(0, int(round(x0)) - pad_l)
