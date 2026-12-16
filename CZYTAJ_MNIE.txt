@@ -1,16 +1,17 @@
-PELNY PAKIET OCR POD WINDOWS v17 (WZMOCNIONE WYKRYWANIE „ W PRZYPISACH 300 DPI)
-==============================================================================
+PELNY PAKIET OCR POD WINDOWS v18 (BEZPIECZNE WYKRYWANIE „ W BIEZACYM WIERSZU)
+=================================================================================
 
-CO POPRAWIONO W v17:
-1. Wzmocniono detektor wizualny polskiego dolnego cudzyslowu „ (find_visual_opening_quotes_in_line):
-   - wyzszy prog jasnosci (< 205 zamiast < 180) dla jasniejszych/wyostrzonych pikseli skanu,
-   - tolerancja na 1-2 px nawisu szeryfu sasiedniej litery oraz ciasniejsze odstepy przed znakiem „,
-   - szerszy lewy margines wycinka (1.6x wysokosci wiersza) na wypadek, gdy PaddleOCR rozbije
-     wiersz na osobne ramki dokladnie w miejscu cudzyslowu „.
-2. Zachowane wszystkie wczesniejsze poprawki v1-v16 (korekta j->i rozwiazanje->rozwiązanie,
-   wyrownana czcionka naglowkow skosnych w EPUB, korekta Zródio->Źródło, ranking czestosci
-   slownika PL, 300 DPI dla przypisow i tabel, heurystyka Calibre, klikalne przypisy).
+CO ZMIENIONO W v18:
+1. Wylaczono cofanie detektora cudzyslowu „ do poprzednich wierszy w trybie CPU:
+   - Zapobiega to sytuacjom, w ktorych slad po sasiednim wierszu wstawial otwierajacy
+     cudzyslow przed niewlasciwym wyrazem (np. przed "dotyczące" zamiast przed
+     "nastawienia na pracownika").
+2. Zachowane wszystkie dotychczasowe poprawki (korekta j->i rozwiazanje->rozwiązanie,
+   wyrownana czcionka naglowkow skosnych w EPUB, korekta Zródio->Źródło, ranking
+   czestosci slownika PL, 300 DPI dla przypisow i tabel, heurystyka Calibre, EPUB 3/2).
 
-WAZNE PRZY PONOWNYM TESTOWANIU STRONY 154:
-- Rozpakuj paczke z nadpisaniem plikow, USUN folder "test_ryzen_str_154_robocze"
-  i uruchom ponownie test strony 154.
+JAK UZYC:
+- Rozpakuj OCR_Windows_Pelny_Pakiet_v18.zip do katalogu roboczego z nadpisaniem plikow.
+- Przy ponownym tescie strony 154 usun folder "test_ryzen_str_154_robocze".
+- Do pelnej ksiazki (415 stron) na drugim komputerze uzyj START_OCR_RTX3060Ti.bat
+  w trybie [2] MAX JAKOSC (PaddleOCR-VL).

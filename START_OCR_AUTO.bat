@@ -4,7 +4,7 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ============================================================
-echo   UNIWERSALNY OCR KSIAZKI PDF NA WINDOWS - AUTO-DETEKCJA v17
+echo   UNIWERSALNY OCR KSIAZKI PDF NA WINDOWS - AUTO-DETEKCJA v18
 echo ============================================================
 echo.
 

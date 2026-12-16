@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v17 (wzmocnione wykrywanie „ przy podziale wiersza przez OCR i jasniejszych pikselach + 300 DPI + slowniki + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v18 (bezpieczne wykrywanie „ wylacznie w biezacym wierszu bez cofania do poprzedniego + 300 DPI + slowniki + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -1922,32 +1922,7 @@ def restore_visual_opening_quotes(
                     texts[idx] = new_t
                     inserted = True
 
-            if not inserted:
-                for back in (1, 2):
-                    pidx = idx - back
-                    if pidx < 0:
-                        break
-                    py0, px0, py1, px1, _pt = sorted_items[pidx]
-                    if (y0 - py1) > 2.4 * max(lh, py1 - py0) * back:
-                        break
-                    plh = max(12, int(round(py1 - py0)))
-                    ppad_l = min(int(px0), max(10, int(round(0.9 * plh))))
-                    pcy0 = max(0, int(round(py0)) - 2)
-                    pcy1 = min(H, int(round(py1)) + 3)
-                    pcx0 = max(0, int(round(px0)) - ppad_l)
-                    pcx1 = min(W, int(round(px1)) + 4)
-                    prev_qs = find_visual_opening_quotes_in_line(
-                        gray[pcy0:pcy1, pcx0:pcx1],
-                        box_offset_x=int(round(px0)) - pcx0,
-                        box_w=int(round(px1 - px0)),
-                    )
-                    if prev_qs:
-                        new_pt, ok = _insert_opening_quote_at_rel_x(texts[pidx], prev_qs[-1], max_char_idx=None)
-                        if ok:
-                            texts[pidx] = new_pt
-                            inserted = True
-                            break
-
+            # Nie cofamy sie do poprzednich wierszy na CPU (chroni przed wstawieniem „ przed niewlasciwym slowem)
     return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
 
 
