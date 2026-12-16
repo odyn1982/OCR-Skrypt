@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v15 (wyrownany rozmiar czcionki naglowkow skosnych w EPUB + wizualny cudzyslow „ + 300 DPI + slowniki + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v16 (naprawione wizualne wykrywanie „ w przypisach 300 DPI + korekta j->i rozwiazanje + wyrownany EPUB):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -1676,11 +1676,15 @@ def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float,
     return items
 
 
-def find_visual_opening_quotes_in_line(line_gray) -> list[float]:
+def find_visual_opening_quotes_in_line(
+    line_gray,
+    box_offset_x: int = 0,
+    box_w: int | None = None,
+) -> list[float]:
     """
-    Wizualnie wykrywa polski dolny cudzyslow otwierajacy „ (U+201E) na wycinku jednego wiersza skanu.
-    PaddleOCR czesto pomija ten znak (dwa male przecinki na linii bazowej przed poczatkiem wyrazu).
-    Zwraca liste wzglednych pozycji x (0.0..1.0 wzdloz szerokosci tuszu w wierszu).
+    Wizualnie wykrywa polski dolny cudzyslow otwierajacy „ (U+201E) na wycinku wiersza skanu.
+    Odporny na ciasna interlinie przypisow 8pt w 300 DPI i luzne ramki PaddleOCR nachodzace
+    na sasiednie wiersze — izoluje wylacznie srodkowe pasmo x-height biezacego wiersza.
     """
     import cv2
     import numpy as np
@@ -1690,34 +1694,75 @@ def find_visual_opening_quotes_in_line(line_gray) -> list[float]:
         return []
     bw = (line_gray < 180).astype(np.uint8)
     row_proj = bw.sum(axis=1)
-    if row_proj.max() < 5:
+    max_p = int(row_proj.max())
+    if max_p < 5:
         return []
 
-    xh_rows = np.where(row_proj >= 0.38 * row_proj.max())[0]
-    if len(xh_rows) < 4:
+    # 1) Znajdz ciagle pasma poziome >= 38% maksimum i wybierz pasmo najblizsze srodkowi wycinka
+    above_thr = row_proj >= (0.38 * max_p)
+    bands = []
+    in_b = False
+    b0 = 0
+    for r in range(h):
+        if above_thr[r] and not in_b:
+            b0 = r
+            in_b = True
+        elif not above_thr[r] and in_b:
+            if r - b0 >= 4:
+                bands.append((b0, r - 1))
+            in_b = False
+    if in_b and (h - b0 >= 4):
+        bands.append((b0, h - 1))
+    if not bands:
         return []
-    xh_top, xh_bot = int(xh_rows[0]), int(xh_rows[-1])
+
+    mid_y = h * 0.5
+    xh_top, xh_bot = min(bands, key=lambda b: abs(((b[0] + b[1]) * 0.5) - mid_y))
     xh = max(5, xh_bot - xh_top + 1)
 
-    col_ink = bw.sum(axis=0) > 0
-    xs_all = np.where(col_ink)[0]
+    # 2) Ogranicz analize pionowo wylacznie do strefy TEGO wiersza (eliminuje sasiadow z gory i z dolu!)
+    core_top = max(0, xh_top - max(2, int(round(0.20 * xh))))
+    core_bot = min(h, xh_bot + max(3, int(round(0.45 * xh))))
+    bw_line = bw[core_top:core_bot, :]
+    rel_xh_top = xh_top - core_top
+    rel_xh_bot = xh_bot - core_top
+    upper_lim = rel_xh_top + int(round(0.42 * xh))
+
+    # Zakres poziomy tuszu w pasmie x-height TEGO wiersza (zero szumu z sasiednich linii)
+    col_ink_xh = bw[xh_top:xh_bot + 1, :].sum(axis=0) > 0
+    xs_all = np.where(col_ink_xh)[0]
     if len(xs_all) < 10:
         return []
-    line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
+    if box_w is not None and box_w > 10:
+        in_box = xs_all[(xs_all >= max(0, box_offset_x - 4)) & (xs_all <= min(w - 1, box_offset_x + box_w + 4))]
+        if len(in_box) >= 10:
+            line_x0, line_x1 = int(in_box[0]), int(in_box[-1])
+        else:
+            line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
+    else:
+        line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
     line_w = max(1, line_x1 - line_x0)
 
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    upper_lim = max(0, int(round(xh_top + 0.42 * xh)))
+    n, _lab, st, _ = cv2.connectedComponentsWithStats(bw_line, connectivity=8)
     low_marks = []
+    min_cy = rel_xh_top + int(round(0.42 * xh))
+    max_cy = rel_xh_bot + max(1, int(round(0.15 * xh)))
+    max_cy_bot = rel_xh_bot + max(3, int(round(0.42 * xh)))
+
     for i in range(1, n):
         cx, cy, cw, ch, area = st[i]
-        if area < 3 or cy < upper_lim:
+        if area < 3:
+            continue
+        if not (min_cy <= cy <= max_cy):
+            continue
+        if (cy + ch) > max_cy_bot:
             continue
         if not (max(2, int(0.22 * xh)) <= ch <= max(5, int(0.95 * xh))):
             continue
         if cw > max(6, int(1.8 * xh)):
             continue
-        above = bw[:upper_lim, cx:cx + cw]
+        # Czysto nad znakiem w gornej polowie x-height TEGO wiersza (nie siega wiersza wyzej)
+        above = bw_line[rel_xh_top:upper_lim, cx:cx + cw]
         if above.size > 0 and above.sum() > 0:
             continue
         low_marks.append((int(cx), int(cy), int(cw), int(ch), int(area)))
@@ -1748,25 +1793,27 @@ def find_visual_opening_quotes_in_line(line_gray) -> list[float]:
         if not is_double:
             continue
 
-        # Bezposrednio po prawej stronie musi stac pelna litera (poczatek wyrazu, nie koniec wyrazu!)
-        right_search_end = min(w, gx1 + max(3, int(round(0.50 * xh))))
-        right_upper = bw[xh_top:upper_lim, gx1:right_search_end]
+        # Bezposrednio po prawej musi stac pelna litera (gorna czesc x-height)
+        right_search_end = min(w, gx1 + max(3, int(round(0.55 * xh))))
+        right_upper = bw_line[rel_xh_top:upper_lim, gx1:right_search_end]
         if right_upper.size == 0 or right_upper.sum() < 2:
             continue
 
-        # Po lewej stronie musi byc poczatek wiersza, spacja albo nawias otwierajacy '('
-        left_ink_cols = np.where(col_ink[:gx0])[0]
+        # Po lewej (w pasmie x-height TEGO wiersza!) musi byc poczatek wiersza, spacja albo nawias '('
+        left_ink_cols = np.where(col_ink_xh[:gx0])[0]
         if len(left_ink_cols) == 0:
             left_ok = True
         else:
             left_gap = gx0 - int(left_ink_cols[-1]) - 1
-            if left_gap >= max(2, int(round(0.28 * xh))):
+            if left_gap >= max(2, int(round(0.25 * xh))):
                 left_ok = True
             else:
+                # Nawias otwierajacy '(' jest waski i siega ponizej linii bazowej (rel_xh_bot + 1),
+                # w odroznieniu od liter z wydluzeniem gornym (np. 'k'), ktore koncza sie na linii bazowej
                 lx1 = int(left_ink_cols[-1]) + 1
-                lx0 = max(0, lx1 - max(4, int(round(0.75 * xh))))
-                l_rows = np.where(bw[:, lx0:lx1].any(axis=1))[0]
-                left_ok = (len(l_rows) > 0 and l_rows[0] <= xh_top - 1 and l_rows[-1] >= xh_bot)
+                lx0 = max(0, lx1 - max(4, int(round(0.65 * xh))))
+                l_rows = np.where(bw_line[:, lx0:lx1].any(axis=1))[0]
+                left_ok = (len(l_rows) > 0 and l_rows[0] < rel_xh_top and l_rows[-1] > rel_xh_bot)
         if not left_ok:
             continue
 
@@ -1816,15 +1863,12 @@ def restore_visual_opening_quotes(
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape
 
-    # Posortuj wiersze w kolejnosci czytania (z gory na dol, od lewej do prawej)
     sorted_items = sorted(box_items, key=lambda it: (round(it[0] / 14.0), it[1]))
     texts = [it[4] for it in sorted_items]
 
-    # Zlicz stan otwarcia cudzyslowow i wykryj niedomkniete cudzyslowy zamykajace
     open_depth = 0
     for idx, (y0, x0, y1, x1, _orig_t) in enumerate(sorted_items):
         t = texts[idx]
-        # Znajdz pozycje znakow cudzyslowu w tym wierszu
         q_positions = [m.start() for m in re.finditer(r'[„”"]', t)]
         if not q_positions:
             continue
@@ -1839,7 +1883,7 @@ def restore_visual_opening_quotes(
                     open_depth -= 1
                 else:
                     unmatched_close_pos.append(qp)
-            else:  # prosty cudzyslow "
+            else:
                 is_after_word = (qp > 0 and bool(re.match(r'[A-Za-z\u00C0-\u024F0-9\.\!\?\)\]]', t[qp - 1])))
                 is_before_word = (qp + 1 < len(t) and bool(re.match(r'[A-Za-z\u00C0-\u024F0-9]', t[qp + 1])))
                 if is_before_word and not is_after_word:
@@ -1852,19 +1896,25 @@ def restore_visual_opening_quotes(
         if not unmatched_close_pos:
             continue
 
-        # Dla kazdego niedomknietego cudzyslowu zamykajacego szukaj wizualnie „ na skanie!
         for close_pos in unmatched_close_pos:
             cur_t = texts[idx]
-            # 1) Sprawdz ten sam wiersz na lewo od close_pos
             lh = max(12, int(round(y1 - y0)))
             pad_l = min(int(x0), max(10, int(round(0.9 * lh))))
-            cy0 = max(0, int(round(y0)) - 4)
-            cy1 = min(H, int(round(y1)) + 5)
+            cy0 = max(0, int(round(y0)) - 2)
+            cy1 = min(H, int(round(y1)) + 3)
             cx0 = max(0, int(round(x0)) - pad_l)
             cx1 = min(W, int(round(x1)) + 4)
             rel_close = close_pos / float(max(1, len(cur_t)))
 
-            same_line_qs = [rx for rx in find_visual_opening_quotes_in_line(gray[cy0:cy1, cx0:cx1]) if rx < rel_close - 0.01]
+            same_line_qs = [
+                rx
+                for rx in find_visual_opening_quotes_in_line(
+                    gray[cy0:cy1, cx0:cx1],
+                    box_offset_x=int(round(x0)) - cx0,
+                    box_w=int(round(x1 - x0)),
+                )
+                if rx < rel_close - 0.01
+            ]
             inserted = False
             if same_line_qs:
                 new_t, ok = _insert_opening_quote_at_rel_x(cur_t, same_line_qs[-1], max_char_idx=close_pos)
@@ -1872,23 +1922,25 @@ def restore_visual_opening_quotes(
                     texts[idx] = new_t
                     inserted = True
 
-            # 2) Jesli cytat zaczal sie wiersz lub dwa wiersze wyzej w tym samym akapicie
             if not inserted:
                 for back in (1, 2):
                     pidx = idx - back
                     if pidx < 0:
                         break
                     py0, px0, py1, px1, _pt = sorted_items[pidx]
-                    # Upewnij sie, ze to ciagle ten sam akapit (pionowy odstep <= 2.4 * wysokosc wiersza)
                     if (y0 - py1) > 2.4 * max(lh, py1 - py0) * back:
                         break
                     plh = max(12, int(round(py1 - py0)))
                     ppad_l = min(int(px0), max(10, int(round(0.9 * plh))))
-                    pcy0 = max(0, int(round(py0)) - 4)
-                    pcy1 = min(H, int(round(py1)) + 5)
+                    pcy0 = max(0, int(round(py0)) - 2)
+                    pcy1 = min(H, int(round(py1)) + 3)
                     pcx0 = max(0, int(round(px0)) - ppad_l)
                     pcx1 = min(W, int(round(px1)) + 4)
-                    prev_qs = find_visual_opening_quotes_in_line(gray[pcy0:pcy1, pcx0:pcx1])
+                    prev_qs = find_visual_opening_quotes_in_line(
+                        gray[pcy0:pcy1, pcx0:pcx1],
+                        box_offset_x=int(round(px0)) - pcx0,
+                        box_w=int(round(px1 - px0)),
+                    )
                     if prev_qs:
                         new_pt, ok = _insert_opening_quote_at_rel_x(texts[pidx], prev_qs[-1], max_char_idx=None)
                         if ok:
@@ -2267,6 +2319,7 @@ _RULES_TIER_B_1 = {
     "l": [("t", 0.88), ("i", 0.92), ("f", 1.02)],
     "t": [("l", 0.92), ("ł", 0.96), ("f", 1.05)],
     "i": [("l", 0.95), ("ł", 0.95), ("t", 1.02), ("j", 1.05)],
+    "j": [("i", 0.88), ("l", 1.05)],
     "f": [("t", 1.02), ("l", 1.05)],
     "n": [("m", 1.02), ("u", 1.15)],
     "m": [("n", 1.08)],

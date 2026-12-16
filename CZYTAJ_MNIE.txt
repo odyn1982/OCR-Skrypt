@@ -1,19 +1,18 @@
-PELNY PAKIET OCR POD WINDOWS v15 (WYROWNANA CZCIONKA NAGLOWKOW SKOSNYCH W EPUB)
-===============================================================================
+PELNY PAKIET OCR POD WINDOWS v16 (NAPRAWIONE „ W PRZYPISACH 300 DPI + KOREKTA j->i)
+===================================================================================
 
-CO POPRAWIONO W v15:
-1. Wyrownanie rozmiaru czcionki w komorce z podzialem skosnym w EPUB (np. Styl / Charakterystyka):
-   - Wczesniej w pliku style.css dla EPUB nakladaly sie dwa zmniejszenia (table: 0.72em
-     oraz th.diag-cell: 0.78em, co dawalo 0.56em — znacznie mniej niz "Dbalosc o personel"
-     ponizej i mniej niz w HTML / PDF).
-   - W v15 tabela w EPUB ma font-size: 0.78em, a komorka skosna font-size: 0.96em
-     (praktycznie 1:1 z pozostalymi naglowkami i wierszami tabeli, jak w oryginalnym PDF),
-     z lekkim poszerzeniem kolumny (30%) i odstepem pionowym (2.75em / 3.1em),
-     dzieki czemu tekst nadal nie nachodzi na linie skosna ani nie przelewa sie na 2 strony.
-2. Zachowane wszystkie poprawki v1-v14 (wizualne odtwarzanie dolnego cudzyslowu „ ze skanu,
-   300 DPI dla przypisow i tabel, korekta Zródio->Źródło, ranking czestosci slownika PL,
-   heurystyka Calibre, pelna szerokosc okienka przypisu, rowne myslniki, EPUB 3/2).
+CO POPRAWIONO W v16:
+1. Naprawiono brak otwierajacego cudzyslowu „ w przypisach 300 DPI (np. „nastawienia na pracownika”):
+   - W v14-v15 przy gestej interlinii przypisow w 300 DPI wycinek wiersza lapal gorny fragment
+     liter z kolejnego wiersza ponizej, co blokowalo detektor wizualny znaku „.
+   - W v16 detektor find_visual_opening_quotes_in_line() izoluje wylacznie srodkowe pasmo
+     wysokosci (x-height) biezacego wiersza i ignoruje piksele z wierszy sasiednich —
+     odtwarza „nastawienia na pracownika” niezaleznie od skali (180-350 DPI) i luznych ramek OCR.
+2. Dodano regule j -> i w korektorze slownikowym (automatycznie naprawia bledy typu
+   "rozwiązanje" -> "rozwiązanie").
+3. Zachowane wszystkie wczesniejsze poprawki (wyrownana czcionka naglowkow skosnych w EPUB,
+   korekta Zródio->Źródło, ranking czestosci slow, 300 DPI przypisy/tabele, heurystyka Calibre).
 
-SZYBKA AKTUALIZACJA BEZ POWTARZANIA OCR:
-- Rozpakuj paczke z nadpisaniem plikow i przeciagnij istniejacy plik .md na POPRAW_SLOWNIKIEM.bat,
-  aby natychmiast wygenerowac nowy EPUB z wieksza czcionka w komorce skosnej!
+WAZNE PRZY PONOWNYM TESTOWANIU STRONY 154:
+- Rozpakuj paczke z nadpisaniem plikow, USUN folder "test_ryzen_str_154_robocze"
+  i uruchom ponownie test strony 154 (odtwarzanie „ analizuje obraz PDF podczas OCR).
