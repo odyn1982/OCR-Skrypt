@@ -1,5 +1,5 @@
 """
-Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v18 (bezpieczne wykrywanie „ wylacznie w biezacym wierszu bez cofania do poprzedniego + 300 DPI + slowniki + EPUB 3/2):
+Uniwersalny silnik OCR ksiazek PDF pod Windows (PaddleOCR 3.x) — v18 (prostowanie pochylenia wiersza + profil kolumnowy dla „ w przypisach 300 DPI i cytatach + slowniki + EPUB 3/2):
   - Auto-detekcja sprzetu (--probe-bat)
   - Komputer z RTX 3060 Ti 8 GB (NVIDIA CC >= 7.0, >= 6.5 GB VRAM):
       * tryb "vl"    : PaddleOCR-VL na GPU (najwyzsza jakosc, kontekstowe l/ł, t, tabele)
@@ -1682,9 +1682,14 @@ def find_visual_opening_quotes_in_line(
     box_w: int | None = None,
 ) -> list[float]:
     """
-    Wizualnie wykrywa polski dolny cudzyslow otwierajacy „ (U+201E) na wycinku wiersza skanu.
-    Odporny na ciasna interlinie przypisow 8pt w 300 DPI i luzne ramki PaddleOCR nachodzace
-    na sasiednie wiersze — izoluje wylacznie srodkowe pasmo x-height biezacego wiersza.
+    Wykrywa polski dolny cudzyslow otwierajacy „ (U+201E) na wycinku wiersza skanu:
+      1) Estymuje nachylenie (skrzywienie) linii bazowej wzdloz wiersza (mediana nachylen Theil-Sen)
+         i prostuje wycinek — eliminuje falszywe trafienia na literach (np. 'd' w 'dotyczace')
+         oraz przesuniecie linii bazowej o kilka pikseli na szerokich wierszach skanu.
+      2) Izoluje dokladne pasmo x-height biezacego wiersza (odporne na ciasna interlinie przypisow).
+      3) Analizuje profil kolumnowy (gorne 55% x-height puste, dolne pasmo przy/pod linia bazowa pelne),
+         dzieki czemu wykrywa znak „ nawet wtedy, gdy styka sie pikselem z szeryfem nastepnej litery (np. „n).
+    Zwraca liste wzglednych pozycji x (0.0..1.0 wzdloz szerokosci tuszu w ramce wiersza).
     """
     import cv2
     import numpy as np
@@ -1692,13 +1697,74 @@ def find_visual_opening_quotes_in_line(
     h, w = line_gray.shape
     if h < 10 or w < 30:
         return []
-    bw = (line_gray < 205).astype(np.uint8)
+
+    bw0 = (line_gray < 180).astype(np.uint8)
+    mid_h = h * 0.5
+
+    # 1) Estymacja i korekta lekkiego pochylenia wiersza skanu (Theil-Sen median slope)
+    n_slices = min(8, max(3, w // 90))
+    slice_w = max(30, w // n_slices)
+    pts_x: list[float] = []
+    pts_y: list[float] = []
+    for s_idx in range(n_slices):
+        c0 = s_idx * slice_w
+        c1 = w if s_idx == n_slices - 1 else min(w, (s_idx + 1) * slice_w)
+        rp = bw0[:, c0:c1].sum(axis=1)
+        mp = int(rp.max())
+        if mp < 4:
+            continue
+        above = rp >= (0.38 * mp)
+        bands = []
+        in_b = False
+        b0 = 0
+        for r in range(h):
+            if above[r] and not in_b:
+                b0 = r
+                in_b = True
+            elif not above[r] and in_b:
+                if r - b0 >= 4:
+                    bands.append((b0, r - 1))
+                in_b = False
+        if in_b and (h - b0 >= 4):
+            bands.append((b0, h - 1))
+        if not bands:
+            continue
+        bt, bb = min(bands, key=lambda b: abs(((b[0] + b[1]) * 0.5) - mid_h))
+        pts_x.append((c0 + c1) * 0.5)
+        pts_y.append((bt + bb) * 0.5)
+
+    slope = 0.0
+    if len(pts_x) >= 3:
+        slopes = []
+        for i in range(len(pts_x)):
+            for j in range(i + 1, len(pts_x)):
+                dx = pts_x[j] - pts_x[i]
+                if abs(dx) >= 40:
+                    slopes.append((pts_y[j] - pts_y[i]) / dx)
+        if slopes:
+            slope = max(-0.06, min(0.06, float(np.median(slopes))))
+
+    if abs(slope) * w >= 1.0:
+        cx_mid = w * 0.5
+        M = np.array([[1.0, 0.0, 0.0], [-slope, 1.0, slope * cx_mid]], dtype=np.float32)
+        deskewed = cv2.warpAffine(
+            line_gray,
+            M,
+            (w, h),
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=255,
+        )
+    else:
+        deskewed = line_gray
+
+    bw = (deskewed < 180).astype(np.uint8)
     row_proj = bw.sum(axis=1)
     max_p = int(row_proj.max())
     if max_p < 5:
         return []
 
-    # 1) Znajdz ciagle pasma poziome >= 38% maksimum i wybierz pasmo najblizsze srodkowi wycinka
+    # 2) Wyznaczenie dokladnego pasma x-height wyprostowanego wiersza
     above_thr = row_proj >= (0.38 * max_p)
     bands = []
     in_b = False
@@ -1716,104 +1782,86 @@ def find_visual_opening_quotes_in_line(
     if not bands:
         return []
 
-    mid_y = h * 0.5
-    xh_top, xh_bot = min(bands, key=lambda b: abs(((b[0] + b[1]) * 0.5) - mid_y))
+    xh_top, xh_bot = min(bands, key=lambda b: abs(((b[0] + b[1]) * 0.5) - mid_h))
     xh = max(5, xh_bot - xh_top + 1)
 
-    # 2) Ogranicz analize pionowo wylacznie do strefy TEGO wiersza (eliminuje sasiadow z gory i z dolu!)
-    core_top = max(0, xh_top - max(2, int(round(0.20 * xh))))
-    core_bot = min(h, xh_bot + max(3, int(round(0.45 * xh))))
-    bw_line = bw[core_top:core_bot, :]
-    rel_xh_top = xh_top - core_top
-    rel_xh_bot = xh_bot - core_top
-    upper_lim = rel_xh_top + int(round(0.42 * xh))
+    # 3) Analiza profilu kolumnowego w obrebie TEGO wiersza
+    u_top = xh_top
+    u_bot = xh_top + max(3, int(round(0.55 * xh)))
+    l_top = xh_top + max(3, int(round(0.55 * xh)))
+    l_bot = min(h, xh_bot + max(3, int(round(0.48 * xh))))
 
-    # Zakres poziomy tuszu w pasmie x-height TEGO wiersza (zero szumu z sasiednich linii)
+    upper_col = bw[u_top:u_bot, :].sum(axis=0)
+    lower_col = bw[l_top:l_bot, :].sum(axis=0)
     col_ink_xh = bw[xh_top:xh_bot + 1, :].sum(axis=0) > 0
+
     xs_all = np.where(col_ink_xh)[0]
     if len(xs_all) < 10:
         return []
     if box_w is not None and box_w > 10:
         in_box = xs_all[(xs_all >= max(0, box_offset_x - 4)) & (xs_all <= min(w - 1, box_offset_x + box_w + 4))]
-        if len(in_box) >= 10:
-            line_x0, line_x1 = int(in_box[0]), int(in_box[-1])
-        else:
-            line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
+        line_x0, line_x1 = (int(in_box[0]), int(in_box[-1])) if len(in_box) >= 10 else (int(xs_all[0]), int(xs_all[-1]))
     else:
         line_x0, line_x1 = int(xs_all[0]), int(xs_all[-1])
     line_w = max(1, line_x1 - line_x0)
 
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(bw_line, connectivity=8)
-    low_marks = []
-    min_cy = rel_xh_top + int(round(0.36 * xh))
-    max_cy = rel_xh_bot + max(2, int(round(0.20 * xh)))
-    max_cy_bot = rel_xh_bot + max(4, int(round(0.55 * xh)))
-
-    for i in range(1, n):
-        cx, cy, cw, ch, area = st[i]
-        if area < 3:
-            continue
-        if not (min_cy <= cy <= max_cy):
-            continue
-        if (cy + ch) > max_cy_bot:
-            continue
-        if not (max(2, int(0.18 * xh)) <= ch <= max(6, int(1.05 * xh))):
-            continue
-        if cw > max(6, int(1.8 * xh)):
-            continue
-        # Czysto nad znakiem w gornej polowie x-height TEGO wiersza (nie siega wiersza wyzej)
-        above = bw_line[rel_xh_top:upper_lim, cx:cx + cw]
-        if above.size > 0 and above.sum() > 2:
-            continue
-        low_marks.append((int(cx), int(cy), int(cw), int(ch), int(area)))
-
-    if not low_marks:
+    low_only = (upper_col == 0) & (lower_col >= 2)
+    bridge_gap = max(2, int(round(0.35 * xh)))
+    xs_lo = np.where(low_only)[0]
+    if len(xs_lo) == 0:
         return []
-    low_marks.sort(key=lambda m: m[0])
 
-    clusters = []
-    cur = [low_marks[0]]
-    max_pair_gap = max(2, int(round(0.45 * xh)))
-    for m in low_marks[1:]:
-        if m[0] - (cur[-1][0] + cur[-1][2]) <= max_pair_gap:
-            cur.append(m)
+    spans = []
+    s0 = s1 = int(xs_lo[0])
+    for xv in xs_lo[1:]:
+        xv = int(xv)
+        if xv - s1 - 1 <= bridge_gap and upper_col[s1 + 1:xv].sum() == 0:
+            s1 = xv
         else:
-            clusters.append(cur)
-            cur = [m]
-    clusters.append(cur)
+            spans.append((s0, s1 + 1))
+            s0 = s1 = xv
+    spans.append((s0, s1 + 1))
 
     found_quotes: list[float] = []
-    for cl in clusters:
-        gx0 = min(m[0] for m in cl)
-        gx1 = max(m[0] + m[2] for m in cl)
+    for gx0, gx1 in spans:
         gw = gx1 - gx0
-        is_double = (len(cl) >= 2 and gw <= 2.0 * xh) or (
-            len(cl) == 1 and max(3, int(0.35 * xh)) <= gw <= 1.7 * xh
-        )
-        if not is_double:
+        if not (max(5, int(round(0.50 * xh))) <= gw <= max(8, int(round(1.75 * xh)))):
             continue
 
-        # Bezposrednio po prawej musi stac pelna litera (gorna czesc x-height)
-        right_search_end = min(w, gx1 + max(4, int(round(0.75 * xh))))
-        right_upper = bw_line[rel_xh_top:upper_lim, gx1:right_search_end]
-        if right_upper.size == 0 or right_upper.sum() < 2:
+        sub_low = bw[l_top:l_bot, gx0:gx1]
+        if int(sub_low.sum()) < max(8, int(round(0.14 * xh * xh))):
             continue
 
-        # Po lewej (w pasmie x-height TEGO wiersza!) musi byc poczatek wiersza, spacja albo nawias '('
-        left_ink_cols = np.where(col_ink_xh[:gx0])[0]
-        if len(left_ink_cols) == 0:
+        low_rows = np.where(sub_low.any(axis=1))[0]
+        if len(low_rows) == 0:
+            continue
+        actual_bot = l_top + int(low_rows[-1])
+        actual_top = l_top + int(low_rows[0])
+        if actual_bot < xh_bot:
+            continue
+        if (actual_bot - actual_top + 1) > max(6, int(round(0.85 * xh))):
+            continue
+
+        # Bezposrednio po prawej musi stac pelna litera (gorne 55% x-height wypelnione)
+        r_end = min(w, gx1 + max(4, int(round(0.60 * xh))))
+        if (upper_col[gx1:r_end] >= 2).sum() < 2:
+            continue
+
+        # Po lewej musi byc poczatek wiersza, odstep miedzywyrazowy albo nawias otwierajacy '('
+        any_col = (upper_col > 0) | (lower_col >= 2)
+        left_cols = np.where(any_col[:gx0])[0]
+        if len(left_cols) == 0:
             left_ok = True
         else:
-            left_gap = gx0 - int(left_ink_cols[-1]) - 1
-            if left_gap >= max(1, int(round(0.18 * xh))):
+            left_gap = gx0 - int(left_cols[-1]) - 1
+            if left_gap >= max(2, int(round(0.24 * xh))):
                 left_ok = True
             else:
-                # Nawias otwierajacy '(' jest waski i siega ponizej linii bazowej (rel_xh_bot + 1),
-                # w odroznieniu od liter z wydluzeniem gornym (np. 'k'), ktore koncza sie na linii bazowej
-                lx1 = int(left_ink_cols[-1]) + 1
+                lx1 = int(left_cols[-1]) + 1
                 lx0 = max(0, lx1 - max(4, int(round(0.65 * xh))))
-                l_rows = np.where(bw_line[:, lx0:lx1].any(axis=1))[0]
-                left_ok = (len(l_rows) > 0 and l_rows[0] < rel_xh_top and l_rows[-1] > rel_xh_bot)
+                top_ext = bw[max(0, xh_top - max(2, int(0.35 * xh))):xh_top, lx0:lx1].sum() > 0
+                bot_ext = bw[xh_bot + 1:min(h, xh_bot + max(2, int(0.35 * xh)) + 1), lx0:lx1].sum() > 0
+                left_ok = bool(top_ext and bot_ext)
         if not left_ok:
             continue
 
@@ -1852,8 +1900,9 @@ def restore_visual_opening_quotes(
 ) -> list[tuple[float, float, str]]:
     """
     Dla kazdego wiersza z niedomknietym cudzyslowem zamykajacym (" lub ” bez poprzedzajacego „)
-    sprawdza wizualnie wycinek tego wiersza (a dla cytatow wielowierszowych takze 1-2 wiersze wyzej)
-    i wstawia brakujacy polski cudzyslow otwierajacy „ dokladnie przed wlasciwym wyrazem ze skanu.
+    sprawdza wizualnie wyprostowany wycinek tego wiersza (a dla cytatow przeniesionych miedzy
+    wierszami takze poprzedni wiersz w tym samym akapicie) i wstawia znak „ dokladnie
+    przed wlasciwym wyrazem ze skanu.
     """
     import cv2
 
@@ -1900,8 +1949,10 @@ def restore_visual_opening_quotes(
             cur_t = texts[idx]
             lh = max(12, int(round(y1 - y0)))
             pad_l = min(int(x0), max(16, int(round(1.6 * lh))))
-            cy0 = max(0, int(round(y0)) - 2)
-            cy1 = min(H, int(round(y1)) + 3)
+            pad_top = max(3, int(round(0.20 * lh)))
+            pad_bot = max(5, int(round(0.32 * lh)))
+            cy0 = max(0, int(round(y0)) - pad_top)
+            cy1 = min(H, int(round(y1)) + pad_bot)
             cx0 = max(0, int(round(x0)) - pad_l)
             cx1 = min(W, int(round(x1)) + 4)
             rel_close = close_pos / float(max(1, len(cur_t)))
@@ -1922,7 +1973,28 @@ def restore_visual_opening_quotes(
                     texts[idx] = new_t
                     inserted = True
 
-            # Nie cofamy sie do poprzednich wierszy na CPU (chroni przed wstawieniem „ przed niewlasciwym slowem)
+            # Jesli cytat zostal przeniesiony z poprzedniego wiersza (np. „niepew-\nnego marketingu”),
+            # sprawdz wylacznie bezposrednio poprzedni wiersz (back == 1) w tym samym akapicie
+            if not inserted and idx >= 1:
+                py0, px0, py1, px1, _pt = sorted_items[idx - 1]
+                plh = max(12, int(round(py1 - py0)))
+                if (y0 - py1) <= 2.2 * max(lh, plh):
+                    ppad_l = min(int(px0), max(12, int(round(1.2 * plh))))
+                    pcy0 = max(0, int(round(py0)) - max(3, int(round(0.20 * plh))))
+                    pcy1 = min(H, int(round(py1)) + max(5, int(round(0.32 * plh))))
+                    pcx0 = max(0, int(round(px0)) - ppad_l)
+                    pcx1 = min(W, int(round(px1)) + 4)
+                    prev_qs = find_visual_opening_quotes_in_line(
+                        gray[pcy0:pcy1, pcx0:pcx1],
+                        box_offset_x=int(round(px0)) - pcx0,
+                        box_w=int(round(px1 - px0)),
+                    )
+                    if prev_qs:
+                        new_pt, ok = _insert_opening_quote_at_rel_x(texts[idx - 1], prev_qs[-1], max_char_idx=None)
+                        if ok:
+                            texts[idx - 1] = new_pt
+                            inserted = True
+
     return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
 
 

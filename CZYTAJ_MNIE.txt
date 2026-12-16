@@ -1,17 +1,26 @@
-PELNY PAKIET OCR POD WINDOWS v18 (BEZPIECZNE WYKRYWANIE „ W BIEZACYM WIERSZU)
-=================================================================================
+PELNY PAKIET OCR POD WINDOWS v18 (PROSTOWANIE WIERSZA + PROFIL KOLUMNOWY DLA „)
+===============================================================================
 
-CO ZMIENIONO W v18:
-1. Wylaczono cofanie detektora cudzyslowu „ do poprzednich wierszy w trybie CPU:
-   - Zapobiega to sytuacjom, w ktorych slad po sasiednim wierszu wstawial otwierajacy
-     cudzyslow przed niewlasciwym wyrazem (np. przed "dotyczące" zamiast przed
-     "nastawienia na pracownika").
-2. Zachowane wszystkie dotychczasowe poprawki (korekta j->i rozwiazanje->rozwiązanie,
+CO NAPRAWIONO W v18 (NA BAZIE v17):
+1. Naprawiono bledne wstawienie cudzyslowu „ przed niewlasciwym slowem (np. „dotyczące...
+   zamiast „nastawienia na pracownika”) i jednoczesnie przywrocono pewne wykrywanie „:
+   - Przyczyna bledu w v14-v17 bylo lekkie pochylenie zeskanowanych wierszy (ok. 5-6 px
+     spadku linii bazowej na szerokosci strony): globalna wysokosc wiersza gubila „ po lewej
+     stronie (przy 'nastawienia') i brala ulamany brzuszek litery 'd' po prawej (w 'dotyczące')
+     za znak na linii bazowej.
+   - W v18 funkcja find_visual_opening_quotes_in_line() najpierw wyznacza nachylenie linii
+     bazowej wzdloz wiersza (mediana Theil-Sen) i prostuje wycinek, a potem analizuje profil
+     kolumnowy (gorne 55% x-height puste, dolne pasmo przy/pod linia bazowa pelne).
+   - Wykrywa „nastawienia na pracownika” nawet wtedy, gdy znak „ styka sie pikselem z litera 'n',
+     zachowuje obsluge cytatow przenoszonych miedzy wierszami (np. „niepewnego marketingu”
+     na str. 71) i eliminuje falszywe trafienia na literach (w tym na 'd' w 'dotyczące').
+2. Zachowane wszystkie wczesniejsze poprawki (korekta j->i rozwiazanje->rozwiązanie,
    wyrownana czcionka naglowkow skosnych w EPUB, korekta Zródio->Źródło, ranking
    czestosci slownika PL, 300 DPI dla przypisow i tabel, heurystyka Calibre, EPUB 3/2).
 
-JAK UZYC:
+JAK PRZETESTOWAC STRONE 154:
 - Rozpakuj OCR_Windows_Pelny_Pakiet_v18.zip do katalogu roboczego z nadpisaniem plikow.
-- Przy ponownym tescie strony 154 usun folder "test_ryzen_str_154_robocze".
-- Do pelnej ksiazki (415 stron) na drugim komputerze uzyj START_OCR_RTX3060Ti.bat
-  w trybie [2] MAX JAKOSC (PaddleOCR-VL).
+- Usun folder "test_ryzen_str_154_robocze" (albo "test_cpu_str_154_robocze"), zeby OCR
+  przeliczyl strone 154 od nowa z obrazu PDF.
+- Uruchom test strony 154 i sprawdz przypis 16: powinno pojawic sie dokladne
+  „nastawienia na pracownika” bez blednego cudzyslowu przed "dotyczące".
