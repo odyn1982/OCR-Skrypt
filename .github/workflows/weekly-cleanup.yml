@@ -1,0 +1,121 @@
+name: Weekly cleanup
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+      timezone: Europe/Warsaw
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Tylko podgląd, bez usuwania'
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: weekly-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository_owner == 'odyn1982' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Zachowaj 7 uruchomień każdego workflow i 3 opublikowane wydania
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          import json
+          import os
+          import time
+          from collections import defaultdict
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          base = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"]
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                     "Accept": "application/vnd.github+json", "User-Agent": "weekly-cleanup"}
+          current = int(os.environ["GITHUB_RUN_ID"])
+          preview = os.environ.get("DRY_RUN") != "false"
+          runs_path = "actions/runs"
+
+          def api(path, method="GET"):
+              req = Request(base + "/" + path, headers=headers, method=method)
+              with urlopen(req, timeout=40) as response:
+                  if method == "GET":
+                      return json.load(response)
+                  if response.status != 204:
+                      raise RuntimeError(f"DELETE {path} HTTP {response.status}")
+
+          # Najpierw pełny wykaz, aby usuwanie nie przesuwało stron. ID eliminuje duplikaty.
+          def collect(path):
+              records = {}
+              page = 1
+              while True:
+                  data = api(f"{path}?per_page=100&page={page}")
+                  items = data["workflow_runs"] if path == runs_path else data
+                  records.update((item["id"], item) for item in items)
+                  if len(items) < 100:
+                      return records
+                  page += 1
+
+          def plan(runs, releases):
+              groups = defaultdict(list)
+              for item in runs.values():
+                  groups[item["workflow_id"]].append(item)
+              old_runs = set()
+              for items in groups.values():
+                  items.sort(key=lambda i: (i["created_at"], i["id"]), reverse=True)
+                  old_runs.update(i["id"] for i in items[7:]
+                                  if i["status"] == "completed" and i["id"] != current)
+              published = [i for i in releases.values() if not i["draft"] and i["published_at"]]
+              published.sort(key=lambda i: (i["published_at"], i["id"]), reverse=True)
+              return old_runs, {i["id"] for i in published[3:]}
+
+          def remove(path):
+              try:
+                  api(path, "DELETE")
+              except HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  print(f"Już usunięto {path}")
+                  return 0
+              finally:
+                  time.sleep(1)
+              return 1
+
+          runs = collect(runs_path)
+          releases = collect("releases")
+          old_runs, old_releases = plan(runs, releases)
+          message = f"Do usunięcia {len(old_runs)} uruchomień i {len(old_releases)} wydań."
+          print(message)
+          if preview:
+              print("ID uruchomień", sorted(old_runs))
+              print("ID wydań", sorted(old_releases))
+              message = "Podgląd. " + message
+          else:
+              # Przed usuwaniem odśwież statusy. Przeglądaj od końca, od najstarszej strony.
+              # Odczyt grupami ogranicza zużycie API przy dużej historii uruchomień.
+              deleted_runs = deleted_releases = 0
+              if old_runs:
+                  for page in range((len(runs) + 24) // 25, 0, -1):
+                      batch = api(f"{runs_path}?per_page=25&page={page}")["workflow_runs"]
+                      for item in batch:
+                          key = item["id"]
+                          if key in old_runs and item["status"] == "completed":
+                              old_runs.remove(key)
+                              deleted_runs += remove(f"{runs_path}/{key}")
+              for key in sorted(old_releases):
+                  path = f"releases/{key}"
+                  entry = api(path)
+                  if not entry["draft"] and entry["published_at"] == releases[key]["published_at"]:
+                      deleted_releases += remove(path)
+              message += f" Usunięto {deleted_runs} uruchomień i {deleted_releases} wydań."
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(message, file=summary)
