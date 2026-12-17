@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Zachowaj 7 uruchomień każdego workflow i 3 opublikowane wydania
+      - name: Usuń starsze i nieudane uruchomienia oraz starsze wydania
         shell: python
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,14 +69,20 @@ jobs:
               groups = defaultdict(list)
               for item in runs.values():
                   groups[item["workflow_id"]].append(item)
-              old_runs = set()
+              old_runs, failed_recent = set(), set()
               for items in groups.values():
                   items.sort(key=lambda i: (i["created_at"], i["id"]), reverse=True)
-                  old_runs.update(i["id"] for i in items[7:]
-                                  if i["status"] == "completed" and i["id"] != current)
+                  # Z ostatnich 7 uruchomień usuń tylko te z wynikiem failure.
+                  for rank, item in enumerate(items):
+                      if item["status"] != "completed" or item["id"] == current:
+                          continue
+                      if rank >= 7:
+                          old_runs.add(item["id"])
+                      elif item["conclusion"] == "failure":
+                          failed_recent.add(item["id"])
               published = [i for i in releases.values() if not i["draft"] and i["published_at"]]
               published.sort(key=lambda i: (i["published_at"], i["id"]), reverse=True)
-              return old_runs, {i["id"] for i in published[3:]}
+              return old_runs, failed_recent, {i["id"] for i in published[3:]}
 
           def remove(path):
               try:
@@ -92,11 +98,13 @@ jobs:
 
           runs = collect(runs_path)
           releases = collect("releases")
-          old_runs, old_releases = plan(runs, releases)
-          message = f"Do usunięcia {len(old_runs)} uruchomień i {len(old_releases)} wydań."
+          old_runs, failed_recent, old_releases = plan(runs, releases)
+          message = (f"Do usunięcia {len(old_runs)} starszych uruchomień, "
+                     f"{len(failed_recent)} nieudanych z ostatniej siódemki i {len(old_releases)} wydań.")
           print(message)
           if preview:
               print("ID uruchomień", sorted(old_runs))
+              print("ID ostatnich nieudanych uruchomień", sorted(failed_recent))
               print("ID wydań", sorted(old_releases))
               message = "Podgląd. " + message
           else:
@@ -108,9 +116,17 @@ jobs:
                       batch = api(f"{runs_path}?per_page=25&page={page}")["workflow_runs"]
                       for item in batch:
                           key = item["id"]
-                          if key in old_runs and item["status"] == "completed":
+                          if (key in old_runs and item["status"] == "completed"
+                                  and item["run_attempt"] == runs[key]["run_attempt"]):
                               old_runs.remove(key)
                               deleted_runs += remove(f"{runs_path}/{key}")
+              # Ponowiona próba mogła się już udać. Sprawdź wynik tuż przed usunięciem.
+              for key in sorted(failed_recent):
+                  path = f"{runs_path}/{key}"
+                  item = api(path)
+                  if (item["status"] == "completed" and item["conclusion"] == "failure"
+                          and item["run_attempt"] == runs[key]["run_attempt"]):
+                      deleted_runs += remove(path)
               for key in sorted(old_releases):
                   path = f"releases/{key}"
                   entry = api(path)
