@@ -19,6 +19,7 @@ LINK = re.compile(r'(?is)<a\s+class="fn-ref"[^>]*>.*?</a>')
 
 def lines(text):
     fence = None
+    in_table = False
     for line in text.splitlines(keepends=True):
         match = FENCE.match(line)
         if fence:
@@ -29,7 +30,13 @@ def lines(text):
             fence = match[1]
             yield line, False
         else:
-            yield line, not line.startswith(('    ', '\t'))
+            # Wygenerowane komórki <td>/<th> mają cztery spacje wcięcia.
+            # Jedynie wewnątrz tabeli jest to układ HTML, nie blok kodu Markdown.
+            if re.match(r'^ {0,3}<table(?:\s|>)', line, re.I):
+                in_table = True
+            yield line, in_table or not line.startswith(('    ', '\t'))
+            if in_table and re.search(r'</table\s*>', line, re.I):
+                in_table = False
 
 
 def transform(md, edit):

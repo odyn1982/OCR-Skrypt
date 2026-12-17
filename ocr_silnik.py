@@ -1,4 +1,4 @@
-"""OCR-Skrypt v19. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
+"""OCR-Skrypt v20. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
 import sys
 import tempfile
 import warnings
@@ -739,11 +739,14 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
             return f"{w1} {w2}"
         if is_valid_word_fn is not None and w1[0].islower() and w2[0].islower():
             joined = w1 + w2
-            if is_valid_word_fn(joined) and not (is_valid_word_fn(w1) and is_valid_word_fn(w2)):
+            if (is_valid_word_fn(joined) and not is_valid_word_fn(m[0])
+                    and not (is_valid_word_fn(w1) and is_valid_word_fn(w2))):
                 return joined
         return m.group(0)
 
-    s = re.sub(r"\b([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})\b", _fix_stray_hyphen, s)
+    # Nie rozstrzygaj ponownie pojedynczego styku w wieloczłonowym wyrazie.
+    s = re.sub(r"(?<![\w’'-])([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})(?![\w’'-])",
+               _fix_stray_hyphen, s)
 
     if "&quot;" in s:
         s = s.replace("&quot;", '"')
@@ -770,6 +773,8 @@ def heuristic_cleanup_markdown(md_text: str, is_valid_word_fn=None):
 
     def cleanup(fragment):
         nonlocal changes
+        if not fragment.strip():
+            return fragment
         result = []
         for line in fragment.splitlines(keepends=True):
             suffix = re.search(r'(?: {2,})?(?:\r?\n)?\Z', line)
@@ -2202,7 +2207,7 @@ def valid_odm(data):
 def fetch_bytes(url, limit):
     import urllib.request
     from urllib.parse import urlsplit
-    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/19"})
+    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/20"})
     with urllib.request.urlopen(request, timeout=60) as response:
         if hasattr(response, "geturl") and urlsplit(response.geturl()).scheme != "https":
             raise ValueError("Oczekiwano HTTPS")
@@ -2611,6 +2616,43 @@ class PolishOCRCorrector:
         self._word_cache[word] = word
         return word
 
+    def _compound_part(self, part: str) -> str | None:
+        """Akceptuj znany człon albo jednoznaczne przywrócenie polskiego znaku."""
+        if self.is_valid_any_case(part):
+            return part
+        if len(part) < 3 or len(part) > 48:
+            return None
+        matches = set()
+        for i, ch in enumerate(part):
+            if ch.lower() not in "acelnosz":
+                continue
+            for repl, _ in _RULES_TIER_A[ch.lower()]:
+                candidate = part[:i] + (repl.upper() if ch.isupper() else repl) + part[i + 1:]
+                if self.is_valid_any_case(candidate):
+                    matches.add(candidate)
+        return matches.pop() if len(matches) == 1 else None
+
+    def _correct_hyphenated(self, value: str) -> str:
+        """Usuń najwyżej jeden dywiz przeniesienia. Zachowaj prawdziwe łączniki."""
+        parts = value.split("-")
+        if (len(parts) > 3 or not value[1:].islower()
+                or any(len(p) == 1 or p.lower() in _PROTECTED_ABBREVS for p in parts)
+                or self.is_valid_any_case(value)):
+            return value
+        forms = [self._compound_part(p) for p in parts]
+        if all(forms):
+            return "-".join(forms)
+        # Sprawdź każdy możliwy styk. Przy kilku interpretacjach nie zgaduj.
+        options = set()
+        for i in range(len(parts) - 1):
+            if forms[i] and forms[i + 1]:
+                continue
+            merged = self._compound_part(parts[i] + parts[i + 1])
+            candidate = forms[:i] + [merged] + forms[i + 2:]
+            if all(candidate):
+                options.add("-".join(candidate))
+        return options.pop() if len(options) == 1 else value
+
     def correct_markdown(self, md_text: str) -> tuple[str, int]:
         if not self.frozen:
             self.observe_text(md_text)
@@ -2619,8 +2661,12 @@ class PolishOCRCorrector:
         word_re = re.compile(r"(?<![\w/])([A-Za-z\u00C0-\u024F]+(?:[-’'][A-Za-z\u00C0-\u024F]+)*)(?!\w)")
         def replace(m):
             value = m[0]
-            if any(mark in value for mark in ("-", "'", "’")):
+            if "'" in value or "’" in value:
                 return value
+            if "-" in value:
+                fixed = self._correct_hyphenated(value)
+                self.fixes_count += int(fixed != value)
+                return fixed
             return self.correct_word(value)
         result = ocr_text.transform(md_text, lambda part: word_re.sub(replace, part))
         return result, self.fixes_count - before
@@ -2852,10 +2898,11 @@ def finalize(pages, target, corrector, heuristics, mode, title, author, root, me
         pages = ocr_text.remove_running_heads(pages)
     if corrector:
         corrector.prepare_corpus(pages)
-        pages = [corrector.correct_markdown(p)[0] for p in pages]
     valid = corrector.is_valid_any_case if corrector else None
     if heuristics and merge:
         pages = unwrap_cross_page_paragraphs(pages, valid)
+    if corrector:
+        pages = [corrector.correct_markdown(p)[0] for p in pages]
     text, links = process_document_footnotes(pages, mode)
     if heuristics:
         text, _ = heuristic_cleanup_markdown(text, valid)
@@ -2886,6 +2933,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
             check_paths(input_pdf, output_md)
         device = "cpu" if mode == "cpu" else check_paddle_gpu(gpu_index)
         scale = {"vl": 2.5, "turbo": 3.2, "cpu": 3.0}[mode]
+        # V20 zmienia korektę po odczycie. Zachowujemy klucz surowych stron z v19.
         settings = dict(mode=mode, device=device, lang="pl", scale=scale, detail=4.2,
                         model=model_revision, processing=19, threads=threads,
                         pir=PIR_AT_STARTUP)
@@ -2971,8 +3019,8 @@ def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristic
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OCR-Skrypt v19 — polskie książki i przypisy")
-    parser.add_argument("--version", action="version", version="OCR-Skrypt v19")
+    parser = argparse.ArgumentParser(description="OCR-Skrypt v20 — polskie książki i przypisy")
+    parser.add_argument("--version", action="version", version="OCR-Skrypt v20")
     tasks = parser.add_mutually_exclusive_group(required=True)
     tasks.add_argument("--probe-bat", type=Path)
     tasks.add_argument("--download-dicts", action="store_true")

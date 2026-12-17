@@ -1,9 +1,9 @@
-OCR-Skrypt v19 • polski OCR na Windows x64
+OCR-Skrypt v20 • polski OCR na Windows x64
 ==========================================
 
 Pierwsze uruchomienie
 
-1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR19.
+1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR20.
    Zachowaj katalogi tests i slownik_pl. Zainstaluj Python 3.12 x64
    z programem uruchamiającym py. Obsługiwany jest też Python 3.11.
 2. Przeciągnij PDF na START_OCR_AUTO.bat. Możesz też uruchomić skrypt
@@ -16,6 +16,20 @@ Pierwsze uruchomienie
    i pobranie brakujących modeli wymagają internetu oraz miejsca na dysku.
    Test modelu na krótkiej stronie po polsku używa czcionki Arial.
    Brak dostępu do źródła modeli może zatrzymać instalację.
+
+Przejście z v19
+
+W v20 poprawiono składanie wyrazów przeniesionych w akapitach i tabelach.
+Wynik „konsulto-wane” zmienia się w „konsultowane”, a w wyrażeniu
+„przełożony-podwładny” pozostaje łącznik. Przy niejednoznacznym odczycie
+porównaj tekst ze skanem. Zalecana jest korekta z włączonym słownikiem.
+
+Aby poprawić zachowany Markdown bez powtarzania OCR, przeciągnij jego kopię
+na POPRAW_SLOWNIKIEM.bat. Obrazy dostępne przez ścieżki względne powinny
+pozostać obok pliku w dotychczasowym układzie. Przy ponowieniu tego samego
+zadania v20 może użyć surowych stron z folderu v19, jeśli zgadzają się
+sumy kontrolne, konfiguracja i identyfikator środowiska. Nowa instalacja
+może mieć inny identyfikator, co spowoduje ponowny odczyt.
 
 Tryby i narzędzia
 
@@ -49,7 +63,7 @@ Plik .<nazwa>.md.lock usuwaj tylko po upewnieniu się, że nie trwa zapis.
 
 Uruchom ponownie to samo zadanie, aby pominąć już odczytane strony.
 Program porównuje zawartość PDF, profil, wersje i sumy kontrolne.
-Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V19 nie odtworzy
+Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V20 nie odtworzy
 tekstu utraconego wcześniej w v18. Sięgnij wówczas do źródłowego PDF.
 
 Katalogi *_robocze zawierają teksty stron, historię oraz obrazy VL.
@@ -82,4 +96,4 @@ Kontrola jakości
 
 Sprawdź na skanie ostrzeżenia, tabele, ilustracje, kolumny oraz przypisy.
 Nie każda kreska jest granicą przypisu i nie każdy dywiz dzieli wyraz.
-Raport napraw i instrukcja testów znajdują się w docs\POPRAWKI-v19.md.
+Opis zmian i testów v20 znajduje się w docs\WYDANIE-v20.md.

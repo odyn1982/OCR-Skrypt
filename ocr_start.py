@@ -132,7 +132,7 @@ def main():
     if args.task == "update":
         kinds = [k for k in ("cpu", "gpu", "tools") if (ENVS / (k + ".json")).is_file()]
         if not kinds:
-            raise RuntimeError("Brak środowiska v19. Najpierw uruchom START_OCR_AUTO.bat.")
+            raise RuntimeError("Brak środowiska OCR. Najpierw uruchom START_OCR_AUTO.bat.")
         for kind in kinds:
             install(kind)
         return

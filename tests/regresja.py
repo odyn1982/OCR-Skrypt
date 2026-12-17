@@ -1,4 +1,4 @@
-"""Regresje z audytu v18 w kodzie v19. Szczegóły w docs/POPRAWKI-v19.md."""
+"""Regresje z audytu v18. Opis prób w docs/POPRAWKI-v19.md."""
 import contextlib
 import io
 import json
@@ -511,7 +511,7 @@ if __name__ == "__main__":
     DATA = json.loads((folder / "tests" / "Przypadki_v18.json").read_text(encoding="utf-8"))
     reference(engine, DATA)
     text_tests(engine)
-    with tempfile.TemporaryDirectory(prefix="ocr-v19-") as temp:
+    with tempfile.TemporaryDirectory(prefix="ocr-regresja-") as temp:
         w = Path(temp)
         corrector = dictionaries(engine, folder, w)
         font = vision(engine)
@@ -528,5 +528,6 @@ if __name__ == "__main__":
     errors = [i for i in results if not i["zgodne"]]
     for e in errors:
         print(e)
-    print(f"Regresja v19: {len(results)-len(errors)}/{len(results)}, rozbieżności: {len(errors)}")
+    version = (folder / "VERSION").read_text(encoding="utf-8").strip()
+    print(f"Regresja v{version}: {len(results)-len(errors)}/{len(results)}, rozbieżności: {len(errors)}")
     sys.exit(1 if errors else 0)
