@@ -21,8 +21,8 @@ jobs:
       - run: python -B -X utf8 tests/regresja.py
       - run: python -B -X utf8 -m unittest discover -s tests -p "test_*.py" -v
 
-  publish-v20:
-    if: github.event_name == 'push' && github.repository == 'odyn1982/OCR-Skrypt' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Wydanie v20 ')
+  publish-v21:
+    if: github.event_name == 'push' && github.repository == 'odyn1982/OCR-Skrypt' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Wydanie v21 ')
     needs: regression
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,14 +32,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Paczka, suma SHA-256 i publiczne wydanie v20
+      - name: Paczka, suma SHA-256 i publiczne wydanie v21
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(cat VERSION)" = 20
-          git archive --format=zip --prefix=OCR-Skrypt-v20/ -o OCR-Skrypt-v20.zip "$GITHUB_SHA"
-          unzip -tq OCR-Skrypt-v20.zip
-          sha256sum OCR-Skrypt-v20.zip > OCR-Skrypt-v20.zip.sha256
-          gh release create v20 OCR-Skrypt-v20.zip OCR-Skrypt-v20.zip.sha256 \
-            --target "$GITHUB_SHA" --title "OCR Skrypt v20" --notes-file docs/WYDANIE-v20.md
+          test "$(cat VERSION)" = 21
+          git archive --format=zip --prefix=OCR-Skrypt-v21/ -o OCR-Skrypt-v21.zip "$GITHUB_SHA"
+          unzip -tq OCR-Skrypt-v21.zip
+          sha256sum OCR-Skrypt-v21.zip > OCR-Skrypt-v21.zip.sha256
+          gh release create v21 OCR-Skrypt-v21.zip OCR-Skrypt-v21.zip.sha256 \
+            --target "$GITHUB_SHA" --title "OCR Skrypt v21" --notes-file docs/WYDANIE-v21.md

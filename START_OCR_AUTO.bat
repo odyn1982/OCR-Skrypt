@@ -1,9 +1,16 @@
 @echo off
 setlocal DisableDelayedExpansion
 chcp 65001 >nul
-if not exist "%~dp0ocr_start.py" (
-    echo [BLAD] Brak ocr_start.py. Rozpakuj caly pakiet v20.
-    exit /b 1
+title OCR-Skrypt  -  Auto
+set "OCR_START_MENU=1"
+for %%F in (ocr_start.py ocr_menu.py ocr_silnik.py VERSION) do (
+    if not exist "%~dp0%%F" (
+        echo.
+        echo   OCR-Skrypt   /   Auto
+        echo   Brak pliku %%F. Rozpakuj cały pakiet w folderze programu.
+        set "RESULT=1"
+        goto :END
+    )
 )
 for %%V in (3.12 3.11) do (
     py -%%V -c "import sys" >nul 2>&1
@@ -12,11 +19,24 @@ for %%V in (3.12 3.11) do (
         goto :START
     )
 )
+python -c "import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,12) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo   OCR-Skrypt   /   Auto
+    echo   Zainstaluj Python 3.12 x64 z programem py i spróbuj ponownie.
+    set "RESULT=1"
+    goto :END
+)
 python -X utf8 "%~dp0ocr_start.py" auto "%~1"
-goto :END
+goto :RESULT
 :START
 py %PYVER% -X utf8 "%~dp0ocr_start.py" auto "%~1"
-:END
+:RESULT
 set "RESULT=%ERRORLEVEL%"
-if not defined OCR_NO_PAUSE pause
+:END
+if not "%RESULT%"=="0" if not defined OCR_NO_PAUSE (
+    echo.
+    echo   Naciśnij dowolny klawisz, aby zamknąć okno.
+    pause >nul
+)
 exit /b %RESULT%

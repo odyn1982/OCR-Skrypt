@@ -1,21 +1,50 @@
-OCR-Skrypt v20 • polski OCR na Windows x64
+OCR-Skrypt v21 • polski OCR na Windows x64
 ==========================================
 
 Pierwsze uruchomienie
 
-1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR20.
+1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR21.
    Zachowaj katalogi tests i slownik_pl. Zainstaluj Python 3.12 x64
    z programem uruchamiającym py. Obsługiwany jest też Python 3.11.
-2. Przeciągnij PDF na START_OCR_AUTO.bat. Możesz też uruchomić skrypt
-   bez argumentu i wybrać plik z folderu programu. Przy kilku plikach
-   podaj numer. Enter zatwierdza wartość w nawiasach.
-3. Wybierz położenie przypisów i tryb rozpoznawania. Zacznij od testu
-   jednej strony, sprawdź tekst i ilustracje, potem wybierz całą książkę.
-   Przerwanie klawiszami Ctrl+C pozostawia ukończone strony do wznowienia.
-4. Pierwsze przygotowanie danego środowiska, instalacja zależności
+2. Przeciągnij PDF na START_OCR_AUTO.bat albo uruchom skrypt bez pliku.
+   Jeśli w folderze programu jest jeden PDF, wystarczy dwa razy nacisnąć
+   Enter, aby wykonać test pierwszej strony. Przy kilku plikach wybierz
+   numer lub naciśnij Enter dla zaznaczonej pozycji.
+3. Na ekranie wyboru funkcji wpisz numer i potwierdź Enterem.
+   [1] Test jednej strony     [2] Cała książka
+   [3] Zakres stron           [4] Korekta tekstu Markdown
+   Po przeciągnięciu pliku MD domyślna jest korekta. W pozostałych
+   przypadkach domyślny jest test. Strony liczy się od 1 według PDF.
+4. Na ekranie podsumowania Enter uruchamia zadanie. Aby zmienić parametr,
+   wpisz jego numer i zatwierdź Enterem. W podmenu Enter zachowuje bieżącą
+   wartość. W wraca o jeden ekran, Q wychodzi przed uruchomieniem zadania.
+   Przerwanie OCR klawiszami Ctrl+C pozostawia ukończone strony do wznowienia.
+5. Pierwsze przygotowanie danego środowiska, instalacja zależności
    i pobranie brakujących modeli wymagają internetu oraz miejsca na dysku.
    Test modelu na krótkiej stronie po polsku używa czcionki Arial.
    Brak dostępu do źródła modeli może zatrzymać instalację.
+
+Przykłady obsługi menu START
+
+- Test strony 154 z jednym PDF lub po przeciągnięciu pliku na START
+  Enter → 2 → Enter → 154 → Enter → Enter.
+- Cała książka z jednym PDF i domyślnymi ustawieniami
+  2 → Enter → Enter.
+- Na liście plików możesz wkleić pełną ścieżkę albo wpisać O, aby otworzyć
+  okno wyboru. Przy długiej liście N pokazuje dalsze pliki, P poprzednie.
+  Okno wymaga modułu Tkinter. Bez niego wklej ścieżkę do pliku.
+- Numer ustawienia zależy od funkcji. Przed startem możesz wybrać plik,
+  stronę lub zakres, tryb OCR, kartę NVIDIA, układ przypisów i korektę.
+  Położenie plików wynikowych widać w podsumowaniu.
+- Menu korzysta z kolorów terminala. Aby je wyłączyć, ustaw NO_COLOR=1.
+  Kolory są opcjonalne. Znak › wskazuje domyślny wybór.
+
+Przejście z v20
+
+Rozpakuj pełne wydanie v21. Menu korzysta z ocr_menu.py oraz pliku VERSION.
+Wszystkie trzy skrypty START mają wspólny wybór zadań i ustawień.
+Zachowaj własne słowniki oraz katalogi robocze. Format surowych stron
+pozostał bez zmian. Nowa instalacja może zmienić identyfikator środowiska.
 
 Przejście z v19
 
@@ -27,7 +56,7 @@ porównaj tekst ze skanem. Zalecana jest korekta z włączonym słownikiem.
 Aby poprawić zachowany Markdown bez powtarzania OCR, przeciągnij jego kopię
 na POPRAW_SLOWNIKIEM.bat. Obrazy dostępne przez ścieżki względne powinny
 pozostać obok pliku w dotychczasowym układzie. Przy ponowieniu tego samego
-zadania v20 może użyć surowych stron z folderu v19, jeśli zgadzają się
+zadania v21 może użyć surowych stron z folderu v19, jeśli zgadzają się
 sumy kontrolne, konfiguracja i identyfikator środowiska. Nowa instalacja
 może mieć inny identyfikator, co spowoduje ponowny odczyt.
 
@@ -35,7 +64,8 @@ Tryby i narzędzia
 
 - START_OCR_AUTO.bat proponuje tryb na podstawie wykrytego sprzętu.
 - START_OCR_RYZEN1700.bat proponuje cpu, czyli PP-OCR na procesorze.
-- START_OCR_RTX3060Ti.bat proponuje vl. Tryby turbo (PP-OCR) i vl
+- START_OCR_RTX3060Ti.bat proponuje VL po wykryciu karty NVIDIA.
+  Bez wykrytej karty proponuje CPU. Tryby Turbo (PP-OCR) i VL
   (PaddleOCR-VL) wymagają zgodnego GPU NVIDIA i sterownika CUDA.
   Skrypt przygotowuje środowisko GPU dla cu126. Sprawdź numer i nazwę
   karty w komunikacie programu. W razie problemów wybierz cpu.
@@ -63,7 +93,7 @@ Plik .<nazwa>.md.lock usuwaj tylko po upewnieniu się, że nie trwa zapis.
 
 Uruchom ponownie to samo zadanie, aby pominąć już odczytane strony.
 Program porównuje zawartość PDF, profil, wersje i sumy kontrolne.
-Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V20 nie odtworzy
+Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V21 nie odtworzy
 tekstu utraconego wcześniej w v18. Sięgnij wówczas do źródłowego PDF.
 
 Katalogi *_robocze zawierają teksty stron, historię oraz obrazy VL.
@@ -96,4 +126,4 @@ Kontrola jakości
 
 Sprawdź na skanie ostrzeżenia, tabele, ilustracje, kolumny oraz przypisy.
 Nie każda kreska jest granicą przypisu i nie każdy dywiz dzieli wyraz.
-Opis zmian i testów v20 znajduje się w docs\WYDANIE-v20.md.
+Opis zmian i testów v21 znajduje się w docs\WYDANIE-v21.md.

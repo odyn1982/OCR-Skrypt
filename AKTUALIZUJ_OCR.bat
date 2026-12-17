@@ -2,7 +2,7 @@
 setlocal DisableDelayedExpansion
 chcp 65001 >nul
 if not exist "%~dp0ocr_start.py" (
-    echo [BLAD] Brak ocr_start.py. Rozpakuj caly pakiet v20.
+    echo [BLAD] Brak ocr_start.py. Rozpakuj caly pakiet v21.
     exit /b 1
 )
 for %%V in (3.12 3.11) do (

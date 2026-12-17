@@ -1,6 +1,7 @@
 """Wspólny start z BAT. Aktywacja instalacji wyłącznie po teście modelu."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -139,37 +140,29 @@ def main():
     if args.task == "dict":
         run([get_python("tools"), "-X", "utf8", ENGINE, "--download-dicts"])
         return
-    source = select_file(args.path, ".md" if args.task == "fix" else ".pdf")
-    print("Wybrano", source)
-    note = choice("Przypisy: 1 przy tekście, 2 na końcu", {"1", "2"}, "1")
-    cmd = ["--footnotes", "bottom" if note == "1" else "end"]
-    mode, index = None, None
     if args.task == "fix":
-        kind = "tools"
-        cmd.extend(["--fix-file", source])
+        source = select_file(args.path, ".md")
+        print("Wybrano", source)
+        note = choice("Przypisy: 1 przy tekście, 2 na końcu", {"1", "2"}, "1")
+        kind, mode, index = "tools", None, None
+        cmd = ["--footnotes", "bottom" if note == "1" else "end", "--fix-file", source]
     else:
-        gpus = engine.detect_nvidia_gpus()
-        info = engine.classify_hardware(*engine.get_cpu_info(), engine.get_ram_gb(), gpus)
-        default = "vl" if args.task == "gpu" or (args.task == "auto" and info["profile"] == "GPU_VL") else "cpu"
-        print(info["reason"])
-        mode = choice("Tryb: cpu / turbo / vl", {"cpu", "turbo", "vl"}, default)
-        kind = "cpu" if mode == "cpu" else "gpu"
-        cmd.extend(["--run", source, "--mode", mode, "--threads", info["threads"]])
-        if kind == "gpu":
-            for i, item in enumerate(gpus):
-                print(i, item["name"])
-            default_index = (info["best_gpu"] or {}).get("index", 0)
-            index = int(input(f"Numer GPU [{default_index}] ") or default_index)
-            cmd.extend(["--gpu-index", index])
-        if choice("1 test strony, 2 cała książka", {"1", "2"}, "1") == "1":
-            page = int(input("Numer strony [1] ") or "1")
-            dest = source.with_name(f"{source.stem}_test_{mode}_{page}.md")
-            cmd.extend(["--start", page, "--end", page, "-o", dest])
+        import ocr_menu
+        try:
+            kind, mode, index, cmd = ocr_menu.prepare(args.task, args.path, BASE, engine)
+        except ocr_menu.Cancelled:
+            print("  Anulowano. Nie uruchomiono zadania.")
+            return
+        except EOFError:
+            print("  Przerwano wybór. Nie uruchomiono zadania.", file=sys.stderr)
+            sys.exit(130)
     py = get_python(kind, mode, index)
     print(f"Środowisko {py}")
     if kind != "tools":
         cmd.extend(["--model-revision", py.parent.parent.name])
     run([py, "-X", "utf8", ENGINE, *cmd])
+    if os.getenv("OCR_START_MENU") and not os.getenv("OCR_NO_PAUSE") and sys.stdin.isatty():
+        input("\n  Gotowe. Naciśnij Enter, aby zamknąć okno. ")
 
 
 if __name__ == "__main__":

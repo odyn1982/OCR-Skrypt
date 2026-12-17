@@ -1,4 +1,4 @@
-"""OCR-Skrypt v20. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
+"""OCR-Skrypt v21. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
 import sys
 import tempfile
 import warnings
@@ -2207,7 +2207,7 @@ def valid_odm(data):
 def fetch_bytes(url, limit):
     import urllib.request
     from urllib.parse import urlsplit
-    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/20"})
+    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/21"})
     with urllib.request.urlopen(request, timeout=60) as response:
         if hasattr(response, "geturl") and urlsplit(response.geturl()).scheme != "https":
             raise ValueError("Oczekiwano HTTPS")
@@ -3019,8 +3019,8 @@ def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristic
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OCR-Skrypt v20 — polskie książki i przypisy")
-    parser.add_argument("--version", action="version", version="OCR-Skrypt v20")
+    parser = argparse.ArgumentParser(description="OCR-Skrypt v21 — polskie książki i przypisy")
+    parser.add_argument("--version", action="version", version="OCR-Skrypt v21")
     tasks = parser.add_mutually_exclusive_group(required=True)
     tasks.add_argument("--probe-bat", type=Path)
     tasks.add_argument("--download-dicts", action="store_true")
