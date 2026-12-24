@@ -874,6 +874,31 @@ def preprocess_for_ocr(img_bgr):
 
     return cv2.cvtColor(cleaned, cv2.COLOR_GRAY2BGR)
 
+def has_visible_content(gray):
+    """
+    Odroznia tresc od brudu na stronie, z ktorej model nie odczytal tekstu. Pomija pas przy krawedzi,
+    waski cien lub czarny brzeg skanu oraz drobiny. Progi zaleza od wysokosci strony (30 cm ~ 2500 px).
+    """
+    import cv2
+    import numpy as np
+
+    height, width = gray.shape
+    margin = max(4, round(0.03 * min(height, width)))
+    bw = (gray[margin:height - margin, margin:width - margin] < 180).astype(np.uint8)
+    if not bw.size:
+        return False
+    h, w = bw.shape
+    _, _, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    sizes = []
+    for x, y, cw, ch, _area in stats[1:]:
+        on_side = (x == 0 or x + cw == w) and cw <= 0.06 * width
+        on_top = (y == 0 or y + ch == h) and ch <= 0.06 * height
+        if not (on_side or on_top):
+            sizes.append(max(cw, ch))
+    # Jeden wiekszy ksztalt (ponad 3,5 mm) albo kilka wielkosci liter.
+    return any(v >= 0.012 * height for v in sizes) or sum(v >= 0.003 * height for v in sizes) >= 5
+
+
 def grid_angle(img):
     import cv2
     import numpy as np
@@ -1235,6 +1260,47 @@ def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int
     return rules[:1]
 
 
+def is_arrow_head(comp, shaft, center):
+    """
+    Sprawdza, czy pierwsze wiersze maski sa grotem: waski czubek, ktory stopniowo rozszerza sie
+    po obu stronach trzonu. Szeryf jest najszerszy na samym koncu, a choragiewka cyfry 1 jednostronna.
+    """
+    import numpy as np
+
+    rows = [np.where(row)[0] for row in comp[:max(5, len(comp) // 2)]]
+    if not len(rows[0]):
+        return False
+    widths = [int(xs[-1] - xs[0]) + 1 if len(xs) else 0 for xs in rows]
+    widest = max(widths)
+    depth = widths.index(widest)
+    if widest < max(7, 2 * shaft, shaft + 4) or depth < max(3, 0.25 * widest):
+        return False
+    if widths[0] > max(shaft + 2, 0.5 * widest) or not 0.25 * widest <= widths[depth // 2] <= 0.9 * widest:
+        return False
+    # Poprzeczka litery t, f lub znaku † pojawia sie skokowo, ramiona grotu rosna wiersz po wierszu.
+    if max(b - a for a, b in zip(widths, widths[1:depth + 1])) > max(4, 0.3 * widest):
+        return False
+    # Czubek lezy w osi trzonu. W kursywnej cyfrze 1 jest przesuniety w bok.
+    if abs((rows[0][0] + rows[0][-1]) / 2 - center) > max(1.0, 0.08 * widest):
+        return False
+    xs = rows[depth]
+    return bool(min(center - xs[0], xs[-1] - center) >= 0.3 * widest)
+
+
+def in_text_line(box, stats):
+    """Czy obok, na tej samej wysokosci i w odleglosci odstepu miedzy wyrazami, stoi inny znak."""
+    x, y, w, h = box
+    reach = max(24, min(45, 2.5 * h))
+    for nx, ny, nw, nh, _area in stats[1:]:
+        if nh < 0.4 * h or nh > 3 * h or (nx, ny, nw, nh) == box:
+            continue
+        overlap = min(y + h, ny + nh) - max(y, ny)
+        gap = max(nx - x - w, x - nx - nw)
+        if 0 <= gap <= reach and overlap >= 0.6 * min(h, nh):
+            return True
+    return False
+
+
 def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, int]] | None = None) -> list[tuple[float, float, str, tuple[int, int, int, int]]]:
     """
     Wykrywa samodzielne strzalki poziome (———→, ←———, ←———→, →, ←, ↔) oraz pionowe (↓, ↑, ↕),
@@ -1292,18 +1358,15 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         if (mid_cols > 0).mean() < 0.85:
             continue
 
-        left_max = int(col_h[:tip_w].max())
-        right_max = int(col_h[w - tip_w:].max())
-        has_left = (left_max >= max(7, mid_med + 3.5))
-        has_right = (right_max >= max(7, mid_med + 3.5))
-        if not (has_left or has_right):
-            continue
-
         mid_ys = np.where(comp[:, tip_w:w - tip_w].any(axis=1))[0]
         if len(mid_ys) == 0:
             continue
         shaft_cy = float(mid_ys.mean())
         if not (0.20 * h <= shaft_cy <= 0.80 * h):
+            continue
+        has_left = is_arrow_head(comp.T, mid_med, shaft_cy)
+        has_right = is_arrow_head(comp.T[::-1], mid_med, shaft_cy)
+        if not (has_left or has_right):
             continue
 
         long_thr = max(95, int(W * 0.10))
@@ -1337,23 +1400,12 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         if (mid_rows > 0).mean() < 0.85:
             continue
 
-        top_max = int(row_w[:tip_h].max())
-        bot_max = int(row_w[h - tip_h:].max())
-        has_top = (top_max >= max(7, mid_med + 3.5))
-        has_bot = (bot_max >= max(7, mid_med + 3.5))
-        if not (has_top or has_bot):
-            continue
-
-        left_nb = bw[y:y + h, max(0, x - 10):x].sum()
-        right_nb = bw[y:y + h, x + w:min(W, x + w + 10)].sum()
-        if left_nb > 2 or right_nb > 2:
-            continue
-
-        mid_xs = np.where(comp[tip_h:h - tip_h, :].any(axis=0))[0]
-        if len(mid_xs) == 0:
-            continue
-        shaft_cx = float(mid_xs.mean())
+        shaft_cx = float(np.where(comp[tip_h:h - tip_h, :].any(axis=0))[0].mean())
         if not (0.20 * w <= shaft_cx <= 0.80 * w):
+            continue
+        has_top = is_arrow_head(comp, mid_med, shaft_cx)
+        has_bot = is_arrow_head(comp[::-1], mid_med, shaft_cx)
+        if not (has_top or has_bot) or in_text_line((x, y, w, h), stv):
             continue
 
         if has_top and has_bot:
@@ -2855,10 +2907,11 @@ def pp_page(doc, page_no, image, predict):
         masked[max(0, y-2):y+h+2, max(0, x-2):x+w+2] = 255
     body = preprocess_for_ocr(masked)
     boxes = extract_lines_with_boxes(predict(body))
-    if not boxes and (masked[:, :, 0] < 170).sum() > 40:
+    if not boxes and has_visible_content(masked[:, :, 0]):
         boxes = extract_lines_with_boxes(predict(masked))
-        if not boxes and (blocks or notes):
-            raise RuntimeError(f"Strona {page_no}: główny tekst nie został rozpoznany. Ponów odczyt.")
+        if not boxes:
+            warnings.warn(f"Strona {page_no}: nie rozpoznano części widocznej treści.")
+            blocks.append((float(height), ocr_text.review_note(page_no)))
     items = restore_visual_opening_quotes(body, boxes)
     items.extend(notes)
     items.extend((y, x, sym) for y, x, sym, _ in arrows)
@@ -2938,7 +2991,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                         model=model_revision, processing=19, threads=threads,
                         pir=PIR_AT_STARTUP)
         cache = Checkpoints(input_pdf, cache_base, settings)
-        pages, model, errors = [], None, []
+        pages, model = [], None
         executed = 0
         start = time.monotonic()
         print(f"[PRACA] {cache.root} | {mode}, {device} | {settings['model']}")
@@ -2977,10 +3030,11 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                     raw, assets = vl_page(model, image, cache, output_md.parent)
                 else:
                     raw = pp_page(doc, page_no, image, predict)
-                state = "ok" if raw.strip() else "blank"
-                if state == "blank" and (np.array(image.convert("L")) < 180).sum() > 30:
-                    state = "unread"
-                    errors.append(page_no)
+                note = ocr_text.review_note(page_no)
+                if not raw.strip() and has_visible_content(np.array(image.convert("L"))):
+                    raw = note
+                state = "unread" if note in raw else "ok" if raw.strip() else "blank"
+            # Stanu „unread” nie wznawiamy z cache, więc kolejne uruchomienie ponowi odczyt strony.
             # Nie ponawiaj z cache GPU stron odczytanych po awaryjnej zmianie urządzenia.
             cache.write(page_no, raw, device, state if device == settings["device"] else "fallback", assets)
             pages.append(raw)
@@ -2989,8 +3043,9 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                 free_gpu_cache()
             dt = time.monotonic() - start
             print(f"[{state}] {page_no}/{last}, {device}, {len(raw)} znaków, ETA {format_eta(dt / executed * (pending-executed))}")
-        if errors:
-            raise RuntimeError(f"Nie odczytano stron z widoczną treścią: {errors}. Zachowano poprawne strony.")
+        review = [n for n, raw in enumerate(pages, start_page) if ocr_text.REVIEW.search(raw)]
+        if review and all(not raw or raw == ocr_text.review_note(n) for n, raw in enumerate(pages, start_page)):
+            raise RuntimeError(f"Nie odczytano stron z widoczną treścią: {review}. Nie utworzono pustej książki.")
         if digest(input_pdf) != cache.identity["source"]:
             raise RuntimeError("Dokument zmienił się w czasie przetwarzania.")
     del model
@@ -2998,8 +3053,12 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
     corrector = load_polish_corrector(Path(__file__).parent) if use_dict else None
     if use_dict and corrector is None:
         raise RuntimeError("Brak słownika. Pobierz słowniki lub użyj --no-dict.")
-    return finalize(pages, output_md, corrector, use_heuristics, footnotes_mode,
-                    title or input_pdf.stem, author, output_md.parent)
+    result = finalize(pages, output_md, corrector, use_heuristics, footnotes_mode,
+                      title or input_pdf.stem, author, output_md.parent)
+    if review:
+        print(f"[DO SPRAWDZENIA] Strony PDF z nieodczytaną treścią: {', '.join(map(str, review))}. "
+              "Miejsca oznaczono w tekście.")
+    return result
 
 
 def _strip_existing_fn_links(md_text):

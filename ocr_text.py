@@ -14,7 +14,13 @@ END = re.compile(r'(?m)^##[ \t]+Przypisy[ \t]*$')
 SECTION = re.compile(r'(?is)(?:' + SEP + r'\s*)?<section\s+class="footnotes-sec"[^>]*>(.*?)</section>')
 MARK = re.compile(r'<!--ocr-notes:([\d,]+)-->')
 NOTE = re.compile(r'(?is)<(?P<tag>div|li|p)\b(?P<attrs>[^>]*)>(?P<body>.*?)</(?P=tag)>')
+# Miejsca, w których OCR nie odczytał widocznej treści. Czytelnik porównuje je ze skanem.
+REVIEW = re.compile(r'\[(?:Strona \d+|Tabela) wymaga sprawdzenia na skanie\]|\[komórka do sprawdzenia\]')
 LINK = re.compile(r'(?is)<a\s+class="fn-ref"[^>]*>.*?</a>')
+
+
+def review_note(page_no):
+    return f"[Strona {page_no} wymaga sprawdzenia na skanie]"
 
 
 def lines(text):
