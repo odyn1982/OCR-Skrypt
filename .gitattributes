@@ -3,6 +3,7 @@
 *.json text eol=lf
 *.yml text eol=lf
 *.bat -text whitespace=cr-at-eol
+*.in text eol=lf
 requirements_*.txt -text whitespace=cr-at-eol
 CZYTAJ_MNIE.txt -text whitespace=cr-at-eol
 slownik_pl/* text eol=lf

@@ -103,12 +103,12 @@ class Publication(unittest.TestCase):
     def test_idempotent_end_and_back(self):
         raw = ["Pierwszy tekst1.\n\n" + SEP + "\n\n1 Objaśnienie A.",
                "Drugi tekst1.\n\n" + SEP + "\n\n1 Objaśnienie B.", "Koniec."]
-        bottom, n = engine.process_document_footnotes(raw)
+        bottom, n = engine.ocr_text.footnotes(raw)
         self.assertEqual(n, 2)
-        end, _ = engine.process_document_footnotes([bottom], "end")
-        self.assertEqual(engine.process_document_footnotes([end], "end"), (end, 2))
-        self.assertEqual(engine.process_document_footnotes([end]), (bottom, 2))
-        self.assertEqual(engine.process_document_footnotes([bottom]), (bottom, 2))
+        end, _ = engine.ocr_text.footnotes([bottom], "end")
+        self.assertEqual(engine.ocr_text.footnotes([end], "end"), (end, 2))
+        self.assertEqual(engine.ocr_text.footnotes([end]), (bottom, 2))
+        self.assertEqual(engine.ocr_text.footnotes([bottom]), (bottom, 2))
         self.assertIn("Koniec.", end)
 
     def test_escaped_text_and_active_content(self):

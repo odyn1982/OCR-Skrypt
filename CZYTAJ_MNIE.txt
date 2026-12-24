@@ -1,9 +1,9 @@
-OCR-Skrypt v21 • polski OCR na Windows x64
-==========================================
+OCR-Skrypt • polski OCR na Windows x64
+======================================
 
 Pierwsze uruchomienie
 
-1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR21.
+1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR22.
    Zachowaj katalogi tests i slownik_pl. Zainstaluj Python 3.12 x64
    z programem uruchamiającym py. Obsługiwany jest też Python 3.11.
 2. Przeciągnij PDF na START_OCR_AUTO.bat albo uruchom skrypt bez pliku.
@@ -39,26 +39,17 @@ Przykłady obsługi menu START
 - Menu korzysta z kolorów terminala. Aby je wyłączyć, ustaw NO_COLOR=1.
   Kolory są opcjonalne. Znak › wskazuje domyślny wybór.
 
-Przejście z v20
+Przejście z wcześniejszych wersji
 
-Rozpakuj pełne wydanie v21. Menu korzysta z ocr_menu.py oraz pliku VERSION.
-Wszystkie trzy skrypty START mają wspólny wybór zadań i ustawień.
-Zachowaj własne słowniki oraz katalogi robocze. Format surowych stron
-pozostał bez zmian. Nowa instalacja może zmienić identyfikator środowiska.
-
-Przejście z v19
-
-W v20 poprawiono składanie wyrazów przeniesionych w akapitach i tabelach.
-Wynik „konsulto-wane” zmienia się w „konsultowane”, a w wyrażeniu
-„przełożony-podwładny” pozostaje łącznik. Przy niejednoznacznym odczycie
-porównaj tekst ze skanem. Zalecana jest korekta z włączonym słownikiem.
+Rozpakuj pełne wydanie do nowego folderu. Zachowaj własne słowniki oraz
+katalogi robocze. V22 czyta strony od nowa, bo zmienił się ich zapis.
+V21 i starsze mogły zgubić pojedyncze litery „i”, „I” oraz „1” albo
+pomieszać szpalty. Korekta samego Markdownu tego nie przywróci,
+dlatego ważne książki przeczytaj ponownie z PDF.
 
 Aby poprawić zachowany Markdown bez powtarzania OCR, przeciągnij jego kopię
 na POPRAW_SLOWNIKIEM.bat. Obrazy dostępne przez ścieżki względne powinny
-pozostać obok pliku w dotychczasowym układzie. Przy ponowieniu tego samego
-zadania v21 może użyć surowych stron z folderu v19, jeśli zgadzają się
-sumy kontrolne, konfiguracja i identyfikator środowiska. Nowa instalacja
-może mieć inny identyfikator, co spowoduje ponowny odczyt.
+pozostać obok pliku w dotychczasowym układzie.
 
 Tryby i narzędzia
 
@@ -78,13 +69,14 @@ Tryby i narzędzia
 - AKTUALIZUJ_OCR.bat odbudowuje używane środowiska z wersji zależności
   zadeklarowanych w paczce. Nową wersję samego skryptu pobierz z GitHub.
   Wskaźniki w .ocr-env zmieniają się dopiero po udanych testach.
-  Poprzedni wskaźnik ma końcówkę .previous.json. Do przywrócenia
-  zachowaj także jego katalog i zgodne pliki requirements.
+  Poprzedni wskaźnik ma końcówkę .previous.json. Program zachowuje
+  bieżące i jedno poprzednie środowisko, starsze usuwa.
 
 Wyniki i wznowienie
 
 Obok PDF powstają Markdown, HTML do wydruku A5 i EPUB 3 z nawigacją
 oraz NCX. Dla zakresu krótszego niż książka nazwa zawiera _str_OD-DO.
+Strony odczytane w teście lub zakresie są potem używane w całej książce.
 Z HTML można zrobić PDF za pomocą funkcji drukowania przeglądarki.
 Przy ponownym zapisie wcześniejsze wyniki trafiają do podkatalogu
 historia w katalogu <nazwa>_robocze. Zapis każdego pliku jest atomowy.
@@ -93,8 +85,7 @@ Plik .<nazwa>.md.lock usuwaj tylko po upewnieniu się, że nie trwa zapis.
 
 Uruchom ponownie to samo zadanie, aby pominąć już odczytane strony.
 Program porównuje zawartość PDF, profil, wersje i sumy kontrolne.
-Po aktualizacji z v18 odczyt trzeba wykonać ponownie. V21 nie odtworzy
-tekstu utraconego wcześniej w v18. Sięgnij wówczas do źródłowego PDF.
+Strony z nieodczytaną treścią czyta wtedy jeszcze raz.
 
 Katalogi *_robocze zawierają teksty stron, historię oraz obrazy VL.
 Sprawdź rozmiar we Właściwościach w Eksploratorze. Usunięcie katalogu
@@ -125,5 +116,7 @@ błąd lub przerwanie. Ustaw OCR_NO_PAUSE=1 dla pracy wsadowej.
 Kontrola jakości
 
 Sprawdź na skanie ostrzeżenia, tabele, ilustracje, kolumny oraz przypisy.
+Po zakończeniu pracy program podaje numery stron do sprawdzenia. W tekście
+wyszukaj słowa „wymaga sprawdzenia na skanie” oraz „do sprawdzenia”.
 Nie każda kreska jest granicą przypisu i nie każdy dywiz dzieli wyraz.
-Opis zmian i testów v21 znajduje się w docs\WYDANIE-v21.md.
+Opis zmian i testów znajduje się w docs\WYDANIE-v22.md.

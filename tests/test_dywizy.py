@@ -5,13 +5,15 @@ import unittest
 import zipfile
 
 import ocr_silnik as engine
+import ocr_slownik
+import ocr_uklad
 
 
 class Dywizy(unittest.TestCase):
     def setUp(self):
         words = {"konsultowane", "przełożony", "podwładny", "biało", "czerwony",
                  "biały", "czarny", "wymiana", "władza", "słaba", "ny"}
-        self.c = engine.PolishOCRCorrector(words.__contains__)
+        self.c = ocr_slownik.PolishOCRCorrector(words.__contains__)
 
     def test_fragment_i_prawdziwy_lacznik(self):
         raw = engine.assemble_page_markdown(
@@ -36,7 +38,7 @@ class Dywizy(unittest.TestCase):
     def test_dywiz_w_drugim_czlonie_i_w_tabeli_md(self):
         self.assertEqual(self.c.correct_markdown("przełożony-podwład-ny")[0],
                          "przełożony-podwładny")
-        raw = engine.format_cell_lines([(10, 0, "decyzje konsulto-"), (40, 0, "wane")])
+        raw = ocr_uklad.format_cell_lines([(10, 0, "decyzje konsulto-"), (40, 0, "wane")])
         self.assertEqual(self.c.correct_markdown("| " + raw[0] + " |")[0],
                          "| decyzje konsultowane |")
 
@@ -44,13 +46,13 @@ class Dywizy(unittest.TestCase):
         protected = "biało-czerwony Hydro-Québec Boole'a abc-podwladny https://test.pl/konsulto-wane"
         self.assertEqual(self.c.correct_markdown(protected), (protected, 0))
         words = {"prawo", "ręczny", "praworęczny", "obcy-wyraz", "obcywyraz"}
-        c = engine.PolishOCRCorrector(words.__contains__)
+        c = ocr_slownik.PolishOCRCorrector(words.__contains__)
         self.assertEqual(c.correct_markdown("prawo-ręczny obcy-wyraz"),
                          ("prawo-ręczny obcy-wyraz", 0))
 
     def test_niejednoznaczne_sklejenie_i_prefiks(self):
         words = {"email", "ebook", "abc", "def", "abcxy", "xydef"}
-        c = engine.PolishOCRCorrector(words.__contains__)
+        c = ocr_slownik.PolishOCRCorrector(words.__contains__)
         raw = "e-mail e-book abc-xy-def"
         self.assertEqual(c.correct_markdown(raw), (raw, 0))
         self.assertEqual(engine.heuristic_cleanup_markdown(raw, c.is_valid_any_case), (raw, 0))

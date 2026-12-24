@@ -1,0 +1,12 @@
+Pliki pl_PL.aff i pl_PL.dic
+
+Polski słownik do sprawdzania pisowni ze strony https://sjp.pl, wersja z 2017-05-14.
+Opiekun słownika: Marek Futrega.
+Źródło plików: https://github.com/LibreOffice/dictionaries/tree/master/pl_PL
+
+Słownik jest udostępniany na licencjach GPL, LGPL, MPL (Mozilla Public License),
+Apache 2.0 oraz Creative Commons ShareAlike
+(http://creativecommons.org/licenses/sa/1.0). Wystarczy spełnić warunki jednej z nich.
+
+Zmiana względem źródła: poprawiono liczbę haseł w pierwszym wierszu pl_PL.dic
+z 348892 na 348901. Hasła i reguły odmiany są takie same.

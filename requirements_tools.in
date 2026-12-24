@@ -1,0 +1,5 @@
+# Zaleznosci bezposrednie. Po zmianie utworz ponownie plik .txt z wersjami i sumami wszystkich paczek:
+# uv pip compile --universal --python-version 3.11 --generate-hashes requirements_tools.in -o requirements_tools.txt
+Markdown==3.11.4
+spylls==0.1.7
+Pillow==13.0.0

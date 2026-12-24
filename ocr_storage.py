@@ -10,6 +10,11 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 
+# Format surowych stron. Zwiększ po każdej zmianie odczytu lub składu strony, inaczej wznowienie użyje
+# stron zapisanych starszym kodem. Korekta słownikiem i łączenie stron nie wymagają zmiany.
+SCHEMA = 22
+
+
 def digest(path):
     sha = hashlib.sha256()
     with Path(path).open("rb") as f:
@@ -69,8 +74,9 @@ def versions():
 class Checkpoints:
     """Surowe strony bez korekty zależnej od słownika i korpusu."""
     def __init__(self, source, target, settings):
-        self.identity = dict(schema=19, source=digest(source), settings=settings, libs=versions())
-        self.root = target.parent / (target.stem + "_robocze") / "v19" / key(self.identity)
+        # Skrócona suma w nazwie folderu mieści ścieżki w limicie Windows. Pełną zawiera każda strona.
+        self.identity = dict(schema=SCHEMA, source=digest(source), settings=settings, libs=versions())
+        self.root = target.parent / (target.stem + "_robocze") / f"v{SCHEMA}" / key(self.identity)[:16]
         self.root.mkdir(parents=True, exist_ok=True)
         atomic(self.root / "manifest.json", json.dumps(self.identity, indent=2).encode())
 
@@ -117,7 +123,7 @@ def publication(target):
         lock = target.with_name("." + target.name + ".lock")
         with lock.open("xb"):
             pass
-        history = target.parent / (target.stem + "_robocze") / "historia" / uuid.uuid4().hex
+        history = target.parent / (target.stem + "_robocze") / "historia" / uuid.uuid4().hex[:12]
         replaced = []
         try:
             for dst in finals:

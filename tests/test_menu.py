@@ -38,8 +38,7 @@ class StartMenu(unittest.TestCase):
         kind, mode, index, cmd = self.plan("", "")
         self.assertEqual((kind, mode, index), ("cpu", "cpu", None))
         self.assertEqual(cmd, ["--footnotes", "bottom", "--run", self.pdf, "--mode", "cpu",
-                               "--threads", 8, "--start", 1, "--end", 1, "-o",
-                               self.pdf.with_name(self.pdf.stem + "_test_cpu_1.md")])
+                               "--threads", 8, "--start", 1, "--end", 1])
         self.assertIn("Uruchom test", self.out.getvalue())
 
     def test_hardware_defaults(self):
@@ -75,7 +74,8 @@ class StartMenu(unittest.TestCase):
         _, _, _, cmd = self.plan("3", "10", "9", "20", "2", "15", "w", "")
         self.assertEqual(cmd[cmd.index("--start")+1], 10)
         self.assertEqual(cmd[cmd.index("--end")+1], 20)
-        self.assertIn("_zakres_cpu", cmd[-1].stem)
+        # Wspólna nazwa bazowa pozwala całej książce użyć stron odczytanych w próbie.
+        self.assertNotIn("-o", cmd)
 
     def test_new_markdown_and_selected_markdown(self):
         for path, key in [(None, "4"), (self.md, "")]:
@@ -83,6 +83,18 @@ class StartMenu(unittest.TestCase):
                 kind, mode, index, cmd = self.plan(key, "3", "2", "", path=path)
             self.assertEqual((kind, mode, index), ("tools", None, None))
             self.assertEqual(cmd, ["--footnotes", "bottom", "--no-heuristics", "--fix-file", self.md])
+
+    def test_program_files_are_not_books(self):
+        """README programu nie może zostać wybrany do korekty bez pytania."""
+        for name in ("README.md", "readme.MD"):
+            (self.root / name).touch()
+        self.assertEqual(self.plan("4", "")[-1][-1], self.md)
+        with patch.object(boot, "BASE", self.root):
+            self.assertEqual(boot.select_file(None, ".md"), self.md)
+            self.md.unlink()
+            with self.assertRaises(FileNotFoundError), contextlib.redirect_stdout(io.StringIO()):
+                boot.select_file(None, ".md")
+            self.assertEqual(boot.select_file(self.root / "README.md", ".md"), self.root / "README.md")
 
     def test_file_list_accepts_enter_and_page_navigation(self):
         for i in range(8):

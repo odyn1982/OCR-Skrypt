@@ -15,7 +15,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         Image.new("RGB", (72, 48), "gray").save(root / "rys.png")
-        md, count = engine.process_document_footnotes([
+        md, count = engine.ocr_text.footnotes([
             '# Część I\n\n## Rozdział 1\n\nTekst1.\n\n![Rysunek](rys.png)\n\n'
             '<hr class="footnote-sep"/>\n\n1 Objaśnienie.',
             '### Tabela\n\n<table><tr><th class="diag-cell">'
