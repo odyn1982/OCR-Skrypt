@@ -10,7 +10,6 @@ import ocr_silnik as engine
 import ocr_text
 
 SEP = '<hr class="footnote-sep"/>'
-OSOBNO, RAZEM = "osobno", "razem"
 
 
 def setUpModule():

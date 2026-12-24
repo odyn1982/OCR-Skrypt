@@ -134,8 +134,8 @@ def tekst(work):
     proba("W4b", "Cudzysłów »…«", clean("mówił »tak« i wyszedł"), "mówił »tak« i wyszedł")
     md = "# Rozdział 1\n\nTekst1.\n\n## Przypisy\n\n1 Nota.\n\n# Rozdział 2\n\nTreść."
     proba("W5", "Rozdział po sekcji „## Przypisy” pozostaje nagłówkiem",
-          bool(re.search(r"(?m)^# Rozdział 2", e.process_document_footnotes([md])[0])), True)
-    md, _ = e.process_document_footnotes([f"### WSTĘP1\n\nTekst.\n\n{SEP}\n\n1 Nota."])
+          bool(re.search(r"(?m)^# Rozdział 2", t.footnotes([md])[0])), True)
+    md, _ = t.footnotes([f"### WSTĘP1\n\nTekst.\n\n{SEP}\n\n1 Nota."])
     e.save_epub(md, work / "t.epub", "T")
     with zipfile.ZipFile(work / "t.epub") as z:
         nav = z.read("OEBPS/nav.xhtml").decode()

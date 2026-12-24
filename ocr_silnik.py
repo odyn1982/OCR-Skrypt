@@ -262,41 +262,6 @@ def run_probe_and_write_bat(bat_out: Path) -> None:
 # 2. EKSPORT WYNIKOW (.MD / .HTML DO DRUKU PDF / .EPUB 3.0 + EPUB 2 NCX)
 # ==============================================================================
 
-_HTML_ENTITY_MAP = {
-    "&nbsp;": "&#160;",
-    "&ndash;": "&#8211;",
-    "&mdash;": "&#8212;",
-    "&copy;": "&#169;",
-    "&reg;": "&#174;",
-    "&hellip;": "&#8230;",
-    "&laquo;": "&#171;",
-    "&raquo;": "&#187;",
-    "&bdquo;": "&#8222;",
-    "&rdquo;": "&#8221;",
-    "&ldquo;": "&#8220;",
-    "&rsquo;": "&#8217;",
-    "&lsquo;": "&#8216;",
-    "&times;": "&#215;",
-    "&minus;": "&#8722;",
-    "&deg;": "&#176;",
-    "&sect;": "&#167;",
-    "&bull;": "&#8226;",
-}
-
-
-def sanitize_xhtml_fragment(fragment: str) -> str:
-    """Zamienia fragment HTML na poprawny XML/XHTML (zamyka puste tagi i encje)."""
-    s = fragment
-    for ent, num in _HTML_ENTITY_MAP.items():
-        s = s.replace(ent, num)
-    # Puste tagi HTML -> self-closing XHTML
-    s = re.sub(r"<(br|hr)(\s[^>]*)?(?<!/)>", r"<\1\2/>", s, flags=re.IGNORECASE)
-    s = re.sub(r"<(img|col|meta|link|input|line)(\s[^>]*?)(?<!/)>", r"<\1\2/>", s, flags=re.IGNORECASE)
-    # Ucieczka samotnych znakow & niebedacych poprawnymi encjami XML
-    s = re.sub(r"&(?!#\d+;|#x[0-9a-fA-F]+;|amp;|lt;|gt;|quot;|apos;)", "&amp;", s)
-    return s
-
-
 def apply_polish_html_typography(xhtml_fragment: str) -> str:
     """
     Polska mikrotypografia dla HTML/EPUB:
@@ -655,23 +620,6 @@ def format_eta(seconds: float) -> str:
     m, s = divmod(rem, 60)
     return f"{h}h {m:02d}m {s:02d}s" if h > 0 else f"{m:02d}m {s:02d}s"
 
-
-
-
-# ==============================================================================
-# 2B. ROZPOZNAWANIE ODNOSNIKOW PRZYPISOW (IND. GORNY) + PRZYPISY NA DOLE / NA KONCU
-# ==============================================================================
-
-_parse_footnote_block = ocr_text.parse_notes
-_strip_fn_links_idempotent = ocr_text.strip_links
-
-
-def _inject_callout_in_text(body_md: str, fn_num: str, uid: int):
-    return ocr_text.inject(body_md, fn_num, uid)
-
-
-def process_document_footnotes(page_mds: list[str], footnotes_mode="bottom"):
-    return ocr_text.footnotes(page_mds, footnotes_mode)
 
 
 
@@ -2439,7 +2387,7 @@ def valid_odm(data):
 def fetch_bytes(url, limit):
     import urllib.request
     from urllib.parse import urlsplit
-    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt/21"})
+    request = urllib.request.Request(url, headers={"User-Agent": "OCR-Skrypt"})
     with urllib.request.urlopen(request, timeout=60) as response:
         if hasattr(response, "geturl") and urlsplit(response.geturl()).scheme != "https":
             raise ValueError("Oczekiwano HTTPS")
@@ -2551,7 +2499,7 @@ _POLISH_FREQ_T1 = {
     "zarówno", "pomiędzy", "między", "przez", "przed", "przy", "nad", "pod", "wobec", "według",
     "wśród", "wokół", "podczas", "poprzez", "mimo", "pomimo", "zamiast", "oprócz", "ponad",
     "który", "która", "które", "którego", "której", "którym", "których", "którymi", "którą", "którzy",
-    "każdy", "każda", "każde", "każdego", "każdej", "każdym", "każdym", "wszystko", "wszyscy",
+    "każdy", "każda", "każde", "każdego", "każdej", "każdym", "wszystko", "wszyscy",
     "wszystkie", "wszystkich", "wszystkim", "wszystkimi", "żaden", "żadna", "żadne", "żadnego", "żadnej",
     "taki", "taka", "takie", "takiego", "takiej", "takim", "takich", "taką", "sam", "sama", "samo",
     "samego", "samej", "samym", "samych", "inny", "inna", "inne", "innego", "innej", "innym", "innych",
@@ -2580,7 +2528,7 @@ _POLISH_FREQ_T1 = {
     "musi", "muszą", "musiał", "musiała", "musiały", "powinien", "powinna", "powinno", "powinny",
     "chce", "chcą", "chciał", "chciała", "chęć", "wie", "wiedzą", "wiedział", "zna", "znają", "znany",
     "daje", "dają", "dał", "dała", "dało", "dawało", "dawała", "dawały", "dawać",
-    "staje", "stają", "stał", "stało", "stały", "stali", "został", "została", "zostało", "zostały", "zostanie",
+    "staje", "stają", "stał", "stało", "stali", "został", "została", "zostało", "zostały", "zostanie",
     "okazał", "okazała", "okazało", "okazały", "wykazywał", "wykazywała", "wykazywały",
     "stwierdził", "stwierdziła", "stwierdziło", "stwierdzili", "potwierdził", "potwierdziła", "potwierdziły",
     "przeprowadził", "przeprowadziła", "przeprowadziłem", "przeprowadzonych",
@@ -2590,7 +2538,7 @@ _POLISH_FREQ_T1 = {
     "działa", "działają", "działać", "działania", "działaniu", "działanie", "współdziałania", "współdziałanie",
     "pracuje", "pracują", "pracujących", "pracy", "praca", "pracę", "pracownik", "pracownika", "pracowników", "pracownicy",
     "człowiek", "człowieka", "ludzie", "ludzi", "ludziom", "ludźmi", "osoba", "osoby", "osobie", "osób",
-    "czas", "czasu", "czasie", "czasem", "rok", "roku", "lat", "lata", "latach", "dzień", "dnia",
+    "czas", "czasu", "czasie", "rok", "roku", "lat", "lata", "latach", "dzień", "dnia",
     "miejsce", "miejsca", "miejscu", "sposób", "sposobu", "sposobie", "cel", "celu", "cele", "celów",
     "wynik", "wyniku", "wyniki", "wyników", "skutek", "skutki", "przyczyna", "przyczyny", "powód", "powodu",
     "wpływ", "wpływu", "wpływem", "znaczenie", "znaczenia", "rola", "roli", "rolę", "wartość", "wartości",
@@ -2611,7 +2559,7 @@ _POLISH_FREQ_T1 = {
     "dyrektor", "dyrektora", "dyrektorowi", "dyrektorów", "dyrekcja", "dyrekcji",
     "przełożony", "przełożonego", "przełożonych", "podwładny", "podwładnego", "podwładni", "podwładnych", "podwładnym",
     "przedsiębiorstwo", "przedsiębiorstwa", "przedsiębiorstwie", "przedsiębiorstw", "przedsiębiorstwach", "przedsiębiorstwami",
-    "firma", "firmy", "firmie", "firmy", "zakład", "zakładu", "oddział", "oddziału", "oddziałów", "oddziałach",
+    "firma", "firmy", "firmie", "zakład", "zakładu", "oddział", "oddziału", "oddziałów", "oddziałach",
     "przemysł", "przemysłu", "przemyśle", "przemysłowy", "gospodarka", "gospodarki", "rynek", "rynku", "rynkowej",
     "produkcja", "produkcji", "produkcję", "produkcyjnej", "usługi", "usług", "handel", "handlu",
     "informacja", "informacji", "informację", "informacje", "wiedza", "wiedzy", "wiedzę", "nauka", "nauki",
@@ -3280,10 +3228,6 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
         print(f"[DO SPRAWDZENIA] Strony PDF z nieodczytaną treścią: {', '.join(map(str, review))}. "
               "Miejsca oznaczono w tekście.")
     return result
-
-
-def _strip_existing_fn_links(md_text):
-    return ocr_text.strip_links(md_text)
 
 
 def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristics=True,

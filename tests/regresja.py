@@ -38,11 +38,11 @@ def reference(m, dataset):
             value = [c.correct_markdown(t)[0] for i, t in enumerate(v["pages"], 1)
                      if i not in v["cachedPages"]][-1]
         elif op == "callout":
-            raw = m._inject_callout_in_text(v["text"], v["footnoteNumber"], 1)[0]
+            raw = m.ocr_text.inject(v["text"], v["footnoteNumber"], 1)[0]
             value = re.sub(r'<a class="fn-ref"[^>]*><sup>(\d+)</sup></a>', r'[\1]', raw)
         elif op == "reimport":
-            raw = m._strip_existing_fn_links(v["markdown"])
-            s, n = m.process_document_footnotes([raw], v["mode"])
+            raw = m.ocr_text.strip_links(v["markdown"])
+            s, n = m.ocr_text.footnotes([raw], v["mode"])
             value = dict(bodyFragments=[w for w in ["Pierwszy tekst", "Drugi tekst"] if w in s],
                          linked=n, notes=s.count('class="footnote-body"'), returns=s.count('class="fn-back"'))
         elif op == "assembly":
@@ -62,16 +62,16 @@ def reference(m, dataset):
 def text_tests(m):
     sep = '\n\n<hr class="footnote-sep"/>\n\n'
     two = "Słowo1. Drugi1." + sep + "1 Pierwsza.\n\n1 Druga."
-    body, count = m.process_document_footnotes([two])
+    body, count = m.ocr_text.footnotes([two])
     check("F07", "Dwa indeksy 1 w jednej sekcji. Liczba linków zagnieżdżonych",
           len(re.findall(r'<a [^>]+><a ', body)), 0)
-    notes = m._parse_footnote_block('<p class="footnote"><sup>1</sup> Alfa</p>\n\n2 Beta')
+    notes = m.ocr_text.parse_notes('<p class="footnote"><sup>1</sup> Alfa</p>\n\n2 Beta')
     check("F08", "Blok mieszany HTML i surowy tekst. Zachowane numery", [n for n, _ in notes], ["1", "2"])
-    body, _ = m.process_document_footnotes(["Słowo6." + sep + "16 Nota A\n\n6 Nota B"])
+    body, _ = m.ocr_text.footnotes(["Słowo6." + sep + "16 Nota A\n\n6 Nota B"])
     check("F09", "Występują noty 16 i 6. Jedno dokładne odwołanie do 6",
           re.findall(r"<sup>(\d+)</sup>", body), ["6"])
-    body, _ = m.process_document_footnotes(["Temat1." + sep + "1 Wyjaśnienie."], "end")
-    rerun, n = m.process_document_footnotes([body], "end")
+    body, _ = m.ocr_text.footnotes(["Temat1." + sep + "1 Wyjaśnienie."], "end")
+    rerun, n = m.ocr_text.footnotes([body], "end")
     check("F10", "Powtórne przetworzenie prostej sekcji końcowej", [rerun == body, n], [True, 1])
     check("S05", "Dwie kolumny. Oczekiwany porządek A, B, C, D przy czytaniu kolumnami",
           m.assemble_page_markdown([(200, 30, "A"), (200, 400, "C"), (240, 30, "B"),
@@ -200,7 +200,7 @@ def exports(m, work):
             mime = [member.filename, member.compress_type, contents[member.filename], z.testzip()]
         return contents, mime
 
-    text, _ = m.process_document_footnotes(
+    text, _ = m.ocr_text.footnotes(
         ['## Rozdział\n\nTekst1.\n\n<hr class="footnote-sep"/>\n\n1 Objaśnienie.'], "end")
     out, mime = make(text)
     check("E01", "Mimetype na początku, bez kompresji, kontrola CRC",
