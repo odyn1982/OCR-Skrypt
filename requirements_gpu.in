@@ -1,0 +1,23 @@
+# Zaleznosci bezposrednie. Po zmianie utworz ponownie plik .txt z wersjami i sumami wszystkich paczek:
+# uv pip compile --universal --python-version 3.11 --generate-hashes requirements_gpu.in -o requirements_gpu.txt
+# Kolo paddlepaddle-gpu pochodzi z indeksu Paddle, ktory nie podaje sum. Jego wiersze na poczatku
+# requirements_gpu.txt przenies recznie. Paczki nvidia, httpx, networkx, opt-einsum i protobuf to jego zaleznosci.
+Markdown==3.11.4
+spylls==0.1.7
+Pillow==13.0.0
+pypdfium2==5.15.2
+opencv-contrib-python==4.10.0.84
+numpy==2.3.5
+paddlex[ocr-core]==3.8.0
+paddleocr[doc-parser]==3.8.0
+httpx==0.29.0
+networkx==3.6.1
+opt-einsum==3.3.0
+protobuf==7.37.1
+nvidia-cuda-runtime-cu12==12.6.77
+nvidia-cudnn-cu12==9.5.1.17
+nvidia-cublas-cu12==12.6.4.1
+nvidia-cufft-cu12==11.3.0.4
+nvidia-curand-cu12==10.3.7.77
+nvidia-cusolver-cu12==11.7.1.2
+nvidia-cusparse-cu12==12.5.4.2

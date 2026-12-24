@@ -133,6 +133,38 @@ class Przypisy(unittest.TestCase):
         self.assertEqual(corrector.correct_markdown("przelożony1 A4 MP3 H2O")[0], "przełożony1 A4 MP3 H2O")
 
 
+class ZywaPagina(unittest.TestCase):
+    def naglowki(self, heads, extra=None):
+        """Nagłówki kolejnych stron, które zostały w gotowej książce."""
+        pages = [(f"### {head}\n\n" if head else "") + f"Strona {chr(97 + i)} ma zdanie."
+                 for i, head in enumerate(heads)]
+        for i, text in (extra or {}).items():
+            pages[i] = text
+        return re.findall(r"(?m)^#+ (.+)$", gotowe(pages, slownik=False))
+
+    def test_autor_i_tytul_na_przemian(self):
+        self.assertEqual(self.naglowki(["JAN KOWALSKI", "ZASADY KIEROWANIA"] * 6 + ["JAN KOWALSKI"]),
+                         ["JAN KOWALSKI", "ZASADY KIEROWANIA"])
+
+    def test_tytul_rozdzialu_w_zywej_paginie(self):
+        """Pagina zmienia się z rozdziałem. Prawdziwy nagłówek rozdziału już jest w tekście."""
+        heads = [None] + ["ISTOTA ZARZĄDZANIA"] * 5 + [None] + ["METODY PLANOWANIA"] * 4
+        extra = {0: "### ISTOTA ZARZĄDZANIA\n\nPoczątek.", 6: "## ROZDZIAŁ II\n\n### METODY PLANOWANIA\n\nDrugi."}
+        self.assertEqual(self.naglowki(heads, extra), ["ISTOTA ZARZĄDZANIA", "ROZDZIAŁ II", "METODY PLANOWANIA"])
+
+    def test_pagina_z_numerem_strony(self):
+        heads = [f"{12 + i} JAN KOWALSKI" if i % 2 == 0 else f"ZASADY KIEROWANIA {12 + i}" for i in range(9)]
+        self.assertEqual(self.naglowki(heads), ["12 JAN KOWALSKI", "ZASADY KIEROWANIA 13"])
+
+    def test_powtarzalne_naglowki_rozdzialow_pozostaja(self):
+        heads = [None] * 40
+        for i in (3, 12, 25, 38):
+            heads[i] = "WNIOSKI KOŃCOWE"
+        self.assertEqual(self.naglowki(heads), ["WNIOSKI KOŃCOWE"] * 4)
+        numbered = [f"ZADANIE {i}" for i in range(1, 8)]
+        self.assertEqual(self.naglowki(numbered), numbered)
+
+
 class Reguly(unittest.TestCase):
     def bez_zmian(self, *samples):
         for text in samples:

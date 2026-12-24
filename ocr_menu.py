@@ -187,7 +187,8 @@ def choose_file(ui, root, ext, current=None, *, change=False):
         if not current.is_file():
             raise FileNotFoundError(f"Nie znaleziono pliku {current}")
         return current
-    files = sorted((p for p in root.iterdir() if p.suffix.lower() == ext and p.is_file()),
+    files = sorted((p for p in root.iterdir() if p.suffix.lower() == ext and p.is_file()
+                    and p.name.lower() != "readme.md"),
                    key=lambda item: item.name.casefold())
     if current and current.is_file() and current.suffix.lower() == ext:
         if current in files:
@@ -268,10 +269,8 @@ class Job:
         if index is not None:
             cmd += ["--gpu-index", index]
         if self.action in ("test", "range"):
-            end = self.first if self.action == "test" else self.last
-            suffix = f"test_{self.mode}_{self.first}" if self.action == "test" else f"zakres_{self.mode}"
-            cmd += ["--start", self.first, "--end", end, "-o",
-                    self.source.with_name(f"{self.source.stem}_{suffix}.md")]
+            # Nazwę wyniku nadaje silnik. Wspólny folder roboczy pozwala użyć tych stron w całej książce.
+            cmd += ["--start", self.first, "--end", self.first if self.action == "test" else self.last]
         return ("cpu" if index is None else "gpu"), self.mode, index, cmd
 
 

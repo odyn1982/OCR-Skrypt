@@ -92,21 +92,21 @@ def ksiazka(work):
     proba("K2", "Książka z pustą stroną z kurzem. Czy powstał wynik?", (work / "ksiazka.md").exists(), True)
 
 
-def dywizy(c):
-    valid = c.is_valid_any_case
-    def przejdz(left, right, slownik=None):
-        text = c.correct_markdown(t.join_word(left, right, slownik))[0]
-        return e.heuristic_cleanup_markdown(text, valid)[0]
+def dywizy(c, work):
+    def gotowe(*pages):
+        """Pełny skład książki od surowych stron do pliku Markdown."""
+        cicho(e.finalize, list(pages), work / "d.md", c, True, "bottom", "T", "", work)
+        return (work / "d.md").read_text(encoding="utf-8")
     pary = [("pro-", "ces"), ("po-", "woli"), ("no-", "wy"), ("podstawo-", "we"), ("Pod-", "stawa"),
             ("Bielsko-", "Biała"), ("przełożony-", "podwładny")]
-    proba("W1a", "Przeniesienia w obrębie strony", [przejdz(*p) for p in pary],
+    proba("W1a", "Przeniesienia w obrębie strony",
+          [gotowe(e.assemble_page_markdown([(300, 100, "Tu " + a), (342, 100, b + " dalej.")], H))[3:-8] for a, b in pary],
           ["proces", "powoli", "nowy", "podstawowe", "Podstawa", "Bielsko-Biała", "przełożony-podwładny"])
     pary = [("dy-", "rektor"), ("cza-", "sem"), ("współdziała-", "nie")]
-    proba("W1b", "Przeniesienia między stronami", [przejdz(*p, valid) for p in pary],
+    proba("W1b", "Przeniesienia między stronami", [gotowe("Tu " + a, b + " dalej.")[3:-8] for a, b in pary],
           ["dyrektor", "czasem", "współdziałanie"])
-    pages = e.unwrap_cross_page_paragraphs([f"Zdanie o organiza-\n\n{SEP}\n\n1 Nota.", "cji pracy."], valid)
     proba("W3", "Wyraz przeniesiony ze strony, na której jest przypis",
-          "organizacji" in e.process_document_footnotes(pages)[0], True)
+          "organizacji pracy" in gotowe(f"Zdanie o organiza-\n\n{SEP}\n\n1 Nota.", "cji pracy."), True)
     proba("M4", "Polecenia LaTeX z trybu VL", c.correct_markdown(r"$\frac{a}{b} \left( x \right)$")[0],
           r"$\frac{a}{b} \left( x \right)$")
     proba("M5", "Korekta wyrazu z przyklejonym numerem przypisu", c.correct_markdown("przelożony1")[0], "przełożony1")
@@ -182,7 +182,7 @@ if __name__ == "__main__":
             corrector.frozen = True
             strzalki()
             ksiazka(folder)
-            dywizy(corrector)
+            dywizy(corrector, folder)
             sklad()
             tekst(folder)
     print(f"\nPróby z błędem: {wyniki.count(False)} z {len(wyniki)}")

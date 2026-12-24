@@ -321,16 +321,43 @@ def continue_paragraph(before, after, valid=None):
 
 
 def remove_running_heads(pages):
-    """Usuwaj tylko powtarzalne, samodzielne tytuły z co najmniej trzech stron."""
-    from collections import Counter
-    parts = [p.partition("\n\n") for p in pages]
-    counts = Counter(head for head, _, text in parts if text and head.startswith("### "))
-    seen = set()
-    result = []
-    for page, (head, _, text) in zip(pages, parts):
-        if text and head in seen and counts[head] >= 3 and counts[head] * 2 >= len(pages):
-            result.append(text)
-        else:
-            result.append(page)
-        seen.add(head)
-    return result
+    """
+    Usuń powtórzenia żywej paginy, zostaw jej pierwsze wystąpienie. Pagina to ten sam tytuł na początku
+    co najmniej trzech stron: na połowie wszystkich albo w odstępach do czterech stron. Może zawierać
+    numer strony, jeśli rośnie razem ze stronami.
+    """
+    def name(title):
+        return re.sub(r'[\W_]+', ' ', title).strip().casefold()
+
+    def identity(head, index):
+        title = head.lstrip('#').strip()
+        numbered = re.fullmatch(r'(\d{1,3})\s+(\D+)|(\D+?)\s+(\d{1,3})', title)
+        # „Zadanie 1”, „Zadanie 2” na kolejnych stronach to nagłówki, nie numery stron.
+        if numbered and not re.match(r'(?i)(?:rozdz|część|zadani|ćwicz|lekcj|temat|tabel|rys|punkt|etap|dzień)', title):
+            return name(numbered[2] or numbered[3]), int(numbered[1] or numbered[4]) - index
+        return name(title), None
+
+    parts = [page.partition('\n\n') for page in pages]
+    places = {}
+    for index, (head, _, text) in enumerate(parts):
+        if text and head.startswith('### '):
+            places.setdefault(identity(head, index), []).append(index)
+    drop = set()
+    for (title, _), found in places.items():
+        if len(found) < 3:
+            continue
+        if len(found) * 2 >= len(pages):
+            drop.update(found[1:])
+            continue
+        series = [[found[0]]]
+        for index in found[1:]:
+            if index - series[-1][-1] > 4:
+                series.append([])
+            series[-1].append(index)
+        for run in series:
+            if len(run) >= 3:
+                # Właściwy nagłówek rozdziału mógł już wystąpić tuż przed pierwszą paginą.
+                before = '\n'.join(pages[max(0, run[0] - 4):run[0]])
+                known = any(name(h[0].lstrip('#')) == title for h in HEADING.finditer(before))
+                drop.update(run if known else run[1:])
+    return [parts[i][2] if i in drop else page for i, page in enumerate(pages)]

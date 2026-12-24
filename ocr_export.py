@@ -10,14 +10,14 @@ import re
 import warnings
 import zipfile
 
-from ocr_text import lines
+from ocr_text import LINK, lines
 
 ALLOWED = set(("p a aside section article div span h1 h2 h3 h4 h5 h6 hr br blockquote "
                "em i u b strong s del sub sup code pre kbd ol ul li dl dt dd img figure figcaption "
                "table caption thead tbody tfoot th td tr colgroup col svg line").split())
 EMPTY = {"br", "hr", "img", "col", "line"}
 ATTR = set(("class id alt title href src lang dir width height scope colspan rowspan value start "
-            "viewbox preserveaspectratio aria-hidden x1 y1 x2 y2 stroke stroke-width vector-effect").split())
+            "style viewbox preserveaspectratio aria-hidden x1 y1 x2 y2 stroke stroke-width vector-effect").split())
 
 
 class Clean(HTMLParser):
@@ -41,6 +41,10 @@ class Clean(HTMLParser):
                 except ValueError:
                     continue
                 if cleaned.startswith(("//", "\\")) or scheme not in ({"", "http", "https", "mailto"} if name == "href" else {""}):
+                    continue
+            if name == "style":
+                value = safe_style(value)
+                if not value:
                     continue
             name = {"viewbox": "viewBox", "preserveaspectratio": "preserveAspectRatio"}.get(name, name)
             fields[name] = value
@@ -85,6 +89,24 @@ def clean_html(raw):
     return parser.result()
 
 
+def safe_style(value):
+    """Przepuść wyłącznie wyrównanie kolumn i szerokość komórki z przekątną."""
+    kept = []
+    for rule in value.split(";"):
+        name, _, setting = (part.strip().lower() for part in rule.partition(":"))
+        if (name == "text-align" and setting in {"left", "right", "center", "justify"}
+                or name == "min-width" and re.fullmatch(r"\d{1,3}(?:\.\d+)?em", setting)):
+            kept.append(f"{name}: {setting}")
+    return "; ".join(kept)
+
+
+def plain_title(text):
+    """Tytuł do spisu treści: bez odsyłaczy, znaczników HTML i składni Markdown."""
+    import markdown
+    body = markdown.markdown(LINK.sub("", text).strip())
+    return html.unescape(re.sub(r"<[^>]+>", "", body)).strip()
+
+
 def split_sections(md, title):
     entries, block, label, level = [], [], title, 1
     def flush():
@@ -96,7 +118,7 @@ def split_sections(md, title):
         head = re.match(r'^(#{1,3})[ \t]+(.+)', line) if normal else None
         if head:
             flush()
-            level, label = len(head[1]), head[2].strip()
+            level, label = len(head[1]), plain_title(head[2]) or title
         block.append(line)
     flush()
     return entries or [(1, title, "(brak tekstu)")]

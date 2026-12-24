@@ -1,4 +1,4 @@
-"""OCR-Skrypt v21. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
+"""OCR-Skrypt. Lokalny OCR polskich książek, Markdown, HTML i EPUB 3 z NCX."""
 import sys
 import tempfile
 import warnings
@@ -26,6 +26,9 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+VERSION = Path(__file__).with_name("VERSION").read_text(encoding="utf-8").strip()
+# Numer karty pochodzi z nvidia-smi. CUDA domyślnie liczy karty od najszybszej, a nie według gniazd.
+os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 # PaddleX zmienia tę zmienną przy imporcie. Klucz opisuje żądany profil sesji.
 PIR_AT_STARTUP = os.environ.get("FLAGS_enable_pir_api", "default")
 
@@ -2173,6 +2176,15 @@ def reading_order(items, blocks, img_h):
     return streams
 
 
+def is_contents_line(row):
+    """Pozycja spisu tresci: numer strony po wykropkowaniu albo za szeroka przerwa."""
+    if re.search(r"(?:\.{4,}|…{2,}|(?:\s\.){3,})\s*\d{1,3}$", " ".join(it[2] for it in row)):
+        return True
+    if len(row) < 2 or len(row[-1]) < 5 or not PAGE_NUMBER.fullmatch(row[-1][2]):
+        return False
+    return row[-1][1] - row[-2][3] > 2 * (row[-1][4] - row[-1][0])
+
+
 def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tuple] | None = None) -> str:
     """
     Sklada akapity tekstu, tabele i przypisy w kolejnosci czytania.
@@ -2296,6 +2308,8 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
                 flush_para()
             cur_para = ocr_text.join_word(cur_para, line_txt) if cur_para else line_txt
             para_lines.append(indented)
+            if is_contents_line(rows[i]):
+                flush_para()
 
     flush_para()
     return "\n\n".join(blocks)
@@ -3143,7 +3157,7 @@ def vl_page(model, image, cache, out_dir):
                     if not src.is_relative_to(dest.resolve()) or not src.is_file():
                         raise ValueError(f"Brak ilustracji VL {src.name}")
                     sha = digest(src)
-                    item = cache.root / "img" / (sha + src.suffix.lower())
+                    item = cache.root / "img" / (sha[:16] + src.suffix.lower())
                     atomic(item, src.read_bytes())
                     assets[item.relative_to(cache.root).as_posix()] = sha
                     return match[1] + quote(item.relative_to(out_dir).as_posix()) + match[3]
@@ -3194,9 +3208,8 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
             check_paths(input_pdf, output_md)
         device = "cpu" if mode == "cpu" else check_paddle_gpu(gpu_index)
         scale = {"vl": 2.5, "turbo": 3.2, "cpu": 3.0}[mode]
-        # V20 zmienia korektę po odczycie. Zachowujemy klucz surowych stron z v19.
         settings = dict(mode=mode, device=device, lang="pl", scale=scale, detail=4.2,
-                        model=model_revision, processing=19, threads=threads,
+                        model=model_revision, threads=threads,
                         pir=PIR_AT_STARTUP)
         cache = Checkpoints(input_pdf, cache_base, settings)
         pages, model = [], None
@@ -3286,8 +3299,8 @@ def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristic
 
 
 def main():
-    parser = argparse.ArgumentParser(description="OCR-Skrypt v21 — polskie książki i przypisy")
-    parser.add_argument("--version", action="version", version="OCR-Skrypt v21")
+    parser = argparse.ArgumentParser(description=f"OCR-Skrypt v{VERSION} — polskie książki i przypisy")
+    parser.add_argument("--version", action="version", version=f"OCR-Skrypt v{VERSION}")
     tasks = parser.add_mutually_exclusive_group(required=True)
     tasks.add_argument("--probe-bat", type=Path)
     tasks.add_argument("--download-dicts", action="store_true")

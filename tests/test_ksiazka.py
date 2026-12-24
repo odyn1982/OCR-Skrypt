@@ -54,15 +54,16 @@ class Ksiazka(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def czytaj(self, *rodzaje):
+    def czytaj(self, *rodzaje, zakres=(1, None)):
         pdf = self.root / "k.pdf"
         if not pdf.exists():
             first, *rest = [strona(r) for r in rodzaje]
             first.save(pdf, "PDF", save_all=True, resolution=72, append_images=rest)
         out, model = io.StringIO(), Model()
         with patch.object(engine, "load_ppocr_pipeline", return_value=model), contextlib.redirect_stdout(out):
-            engine.run_ocr_job(pdf, self.root / "k.md", "cpu", use_dict=False)
-        return (self.root / "k.md").read_text(encoding="utf-8").strip(), out.getvalue(), model.calls
+            engine.run_ocr_job(pdf, self.root / "k.md", "cpu", 8, *zakres, use_dict=False)
+        target = self.root / ("k.md" if zakres[1] is None else f"k_str_{zakres[0]}-{zakres[1]}.md")
+        return target.read_text(encoding="utf-8").strip(), out.getvalue(), model.calls
 
     def test_pusta_strona_z_brudem(self):
         """Kurz i cień przy krawędzi nie są treścią. Książka powstaje bez ostrzeżeń."""
@@ -88,6 +89,13 @@ class Ksiazka(unittest.TestCase):
         self.assertIn(ZNACZNIK, text)
         self.assertEqual(log.count("[POMINIĘTO]"), 3)
         self.assertGreater(calls, 0)
+
+    def test_cala_ksiazka_uzywa_strony_z_proby(self):
+        """Odczyt jednej strony w menu testowym przydaje się później przy całej książce."""
+        self.czytaj("tekst", "tekst", zakres=(1, 1))
+        self.assertTrue((self.root / "k_str_1-1.md").is_file())
+        _, log, calls = self.czytaj()
+        self.assertEqual((log.count("[POMINIĘTO]"), calls), (1, 1))
 
     def test_nic_nie_odczytano(self):
         """Całkowity brak odczytu to awaria, nie książka złożona z ostrzeżeń."""

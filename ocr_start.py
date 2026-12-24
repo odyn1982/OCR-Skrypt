@@ -3,8 +3,11 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
+import time
 import uuid
 import venv
 
@@ -19,17 +22,47 @@ def run(argv):
     subprocess.run([str(x) for x in argv], cwd=BASE, check=True)
 
 
+def read_marker(path):
+    """Opis zainstalowanego środowiska. Brak, uszkodzenie lub obca ścieżka oznaczają brak środowiska."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        folder = ENVS / record["folder"]
+        if folder.resolve().parent == ENVS.resolve() and isinstance(record["dependencies"], str):
+            return record
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def active(kind):
-    marker = ENVS / (kind + ".json")
-    if marker.is_file():
-        record = json.loads(marker.read_text(encoding="utf-8"))
-        folder = (ENVS / record["folder"]).resolve()
-        if not folder.is_relative_to(ENVS.resolve()):
-            raise ValueError("Nieprawidłowa ścieżka środowiska")
-        py = folder / "Scripts" / "python.exe"
+    record = read_marker(ENVS / (kind + ".json"))
+    if record:
+        py = ENVS / record["folder"] / "Scripts" / "python.exe"
         if py.exists() and record["dependencies"] == digest(BASE / f"requirements_{kind}.txt"):
             return py
     return None
+
+
+def discard(folder):
+    """Zmień nazwę przed usunięciem. Windows odmówi, jeśli program z tego folderu jeszcze działa."""
+    if not folder.is_dir():
+        return
+    try:
+        doomed = folder.rename(folder.with_name("usun-" + folder.name.removeprefix("usun-")))
+    except OSError:
+        return
+    shutil.rmtree(doomed, ignore_errors=True)
+
+
+def clean(kind, superseded):
+    """Usuń zastąpione środowisko oraz pozostałości instalacji przerwanych ponad dobę temu."""
+    if superseded:
+        discard(ENVS / superseded)
+    kept = {r["folder"] for r in map(read_marker, ENVS.glob("*.json")) if r}
+    for folder in ENVS.iterdir():
+        if (re.fullmatch(r"(?:usun-)?" + kind + r"-(?:[0-9a-f]{12}|[0-9a-f]{32})", folder.name)
+                and folder.name not in kept and time.time() - folder.stat().st_mtime > 86400):
+            discard(folder)
 
 
 def smoke(py, mode, index=None):
@@ -40,36 +73,44 @@ def smoke(py, mode, index=None):
 
 
 def install(kind, mode=None, index=None):
-    folder = ENVS / (kind + "-" + uuid.uuid4().hex)
-    requirements = BASE / f"requirements_{kind}.txt"
+    folder = ENVS / (kind + "-" + uuid.uuid4().hex[:12])
     print(f"Przygotowuję osobne środowisko {folder}")
+    try:
+        py, record = build(folder, kind, mode, index)
+    except BaseException:
+        discard(folder)
+        raise
+    marker = ENVS / (kind + ".json")
+    backup = marker.with_suffix(".previous.json")
+    superseded = None
+    if read_marker(marker):
+        superseded = (read_marker(backup) or {}).get("folder")
+        atomic(backup, marker.read_bytes())
+    atomic(marker, json.dumps(record).encode())
+    clean(kind, superseded)
+    return py
+
+
+def build(folder, kind, mode, index):
+    requirements = BASE / f"requirements_{kind}.txt"
     venv.create(folder, with_pip=True)
     py = folder / "Scripts" / "python.exe"
     pip = [py, "-m", "pip", "install", "--no-input"]
-    if kind == "gpu":
-        run(pip + ["paddlepaddle-gpu==3.3.1", "--index-url",
-                   "https://www.paddlepaddle.org.cn/packages/stable/cu126/"])
     run(pip + ["-r", requirements])
     run([py, "-m", "pip", "check"])
     run([py, "-c", "import markdown, spylls, PIL"])
-    marker = ENVS / (kind + ".json")
     tested = []
     if kind == "cpu":
         smoke(py, "cpu")
     elif kind == "gpu":
-        if marker.is_file():
-            tested = json.loads(marker.read_text(encoding="utf-8")).get("tested", [])
+        tested = (read_marker(ENVS / (kind + ".json")) or {}).get("tested", [])
         if mode and [mode, index] not in tested:
             tested.append([mode, index])
         if not tested:
             tested = [["turbo", None]]
         for selected, number in tested:
             smoke(py, selected, number)
-    record = dict(folder=folder.name, dependencies=digest(requirements), tested=tested)
-    if marker.exists():
-        atomic(marker.with_suffix(".previous.json"), marker.read_bytes())
-    atomic(marker, json.dumps(record).encode())
-    return py
+    return py, dict(folder=folder.name, dependencies=digest(requirements), tested=tested)
 
 
 def get_python(kind, mode=None, index=None):
@@ -103,7 +144,7 @@ def select_file(path, ext):
     if path:
         result = Path(path).resolve()
     else:
-        files = sorted(BASE.glob("*" + ext))
+        files = sorted(p for p in BASE.glob("*" + ext) if p.name.lower() != "readme.md")
         for i, item in enumerate(files, 1):
             print(i, item.name)
         if not files:

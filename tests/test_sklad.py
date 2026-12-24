@@ -50,7 +50,14 @@ class Kolumny(unittest.TestCase):
                 ("Zakończenie", "96", 400), ("Bibliografia", "120", 420)]
         items = [r for i, (title, page, width) in enumerate(rows)
                  for r in (ramka(400 + 50 * i, 100, title, width), ramka(400 + 50 * i, 1500, page, 45))]
-        self.assertEqual(slowa(items), " ".join(f"{t} {p}" for t, p, _ in rows).split())
+        expected = [f"{title} {page}" for title, page, _ in rows]
+        self.assertEqual(engine.assemble_page_markdown(items, H).split("\n\n"), expected)
+        # Ten sam spis z wykropkowaniem, który detektor czyta jako jedną ramkę w wierszu.
+        dotted = [ramka(400 + 50 * i, 100, f"{title} ........ {page}", 1445) for i, (title, page, _) in enumerate(rows)]
+        self.assertEqual(len(engine.assemble_page_markdown(dotted, H).split("\n\n")), 5)
+        # Liczba na końcu zwykłego wiersza nie dzieli akapitu.
+        text = [ramka(300, 100, "Produkcja wzrosła w roku", 1300), ramka(300, 1415, "1984", 85), ramka(342, 100, "o połowę.", 300)]
+        self.assertEqual(engine.assemble_page_markdown(text, H), "Produkcja wzrosła w roku 1984 o połowę.")
 
     def test_lista_pojec_z_objasnieniami(self):
         """Wąska lewa kolumna to układ wierszowy, nie szpalty."""
