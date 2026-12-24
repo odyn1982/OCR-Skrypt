@@ -11,11 +11,129 @@ import ocr_silnik as engine
 
 FONTS = [p for p in (
     *(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / n
-      for n in ("times.ttf", "timesi.ttf", "timesbd.ttf", "georgia.ttf", "arial.ttf")),
+      for n in ("times.ttf", "timesi.ttf", "timesbd.ttf", "timesbi.ttf", "georgia.ttf", "georgiai.ttf",
+                "georgiab.ttf", "arial.ttf", "arialbd.ttf", "ariali.ttf")),
     *(Path("/usr/share/fonts/truetype") / n for n in (
         "liberation/LiberationSerif-Regular.ttf", "liberation/LiberationSerif-Italic.ttf",
         "liberation/LiberationSerif-Bold.ttf", "dejavu/DejaVuSerif.ttf",
         "liberation/LiberationSans-Regular.ttf"))) if p.is_file()]
+
+
+# Kształty liter z krojów Microsoftu, których nie ma na Linuksie. Każdy bywał brany za strzałkę.
+LETTERS = {
+    "Times t": """
+...##..
+...##..
+..###..
+.####..
+#######
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###.#
+...####""",
+    "Arial t": """
+...##..
+..###..
+..###..
+..###..
+..###..
+#######
+#######
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..#####
+...####""",
+    "Times †": """
+..##...
+..###..
+...#...
+...#...
+#######
+...#...
+...#...
+..###..
+..##...
+...#...
+...#...
+...#...
+...#...
+...#...
+...#...
+...#...
+...#...""",
+    "Georgia i": """
+...######....
+.########....
+##########...
+##..######...
+.....#####...
+.....#####...
+....######...
+....#####....
+....#####....
+....#####....
+....#####....
+....#####....
+...#####.....
+...#####.....
+...#####.....
+...#####.....
+..#####......
+..#####......
+..#####......
+..#####......
+.######......
+.#####.......
+.######......
+.######...##.
+.##########..
+..#########..
+...#####.....""",
+    "Georgia !": """
+..#####.
+.#######
+.#######
+########
+########
+.#######
+.#######
+.#######
+.######.
+..#####.
+..#####.
+..#####.
+..####..
+...###..
+...###..
+...###..
+...###..
+...##...
+........
+........
+..#####.
+.#######
+.#######
+########
+.#######
+.#######
+..#####.""",
+}
 
 
 def page(width=1300, height=1700):
@@ -54,6 +172,27 @@ class Strzalki(unittest.TestCase):
                     ImageDraw.Draw(im).text((600, 60 + row * 120), ch, 0, font=face)
                 with self.subTest(font=font.name, px=px):
                     self.assertEqual(symbols(im), [])
+
+    def test_samotna_litera_o_dowolnej_wielkosci(self):
+        """Wielkość pisma i skanu jest dowolna, dlatego reguła nie może działać tylko dla wybranych."""
+        for font in FONTS:
+            for px in range(16, 96):
+                im = page(700, 1500)
+                face = ImageFont.truetype(str(font), px)
+                for row, ch in enumerate("iIl1jtfT!†7J"):
+                    ImageDraw.Draw(im).text((300, 40 + row * 112), ch, 0, font=face)
+                with self.subTest(font=font.name, px=px):
+                    self.assertEqual(symbols(im), [])
+
+    def test_ksztalty_liter_z_windows(self):
+        for name, shape in LETTERS.items():
+            dark = np.array([[c == "#" for c in row] for row in shape.split()])
+            for scale in (1, 2):
+                im = np.full((400, 400, 3), 255, np.uint8)
+                glyph = np.kron(dark, np.ones((scale, scale), bool))
+                im[100:100 + glyph.shape[0], 200:200 + glyph.shape[1]][glyph] = 0
+                with self.subTest(name=name, scale=scale):
+                    self.assertEqual([a[2] for a in engine.detect_standalone_arrows(im)], [])
 
     def test_sklejone_litery(self):
         """Stykające się litery („tt”, „ff”, „r–”) nie tworzą strzałki poziomej."""

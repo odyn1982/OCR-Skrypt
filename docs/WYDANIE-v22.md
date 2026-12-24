@@ -29,7 +29,7 @@ Wydanie usuwa błędy opisane w [audycie v21](https://github.com/odyn1982/OCR-Sk
 
 ### Testy
 
-Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 104 testy automatyczne. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
+Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 106 testów automatycznych. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
 
 Testy na Windows, także z prawdziwym modelem, wykonuje GitHub Actions. Wydanie powstaje dopiero po ich zaliczeniu.
 

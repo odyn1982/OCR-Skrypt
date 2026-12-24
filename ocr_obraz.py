@@ -465,31 +465,65 @@ def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int
     return rules[:1]
 
 
-def is_arrow_head(comp, shaft, center):
+def arrow_head(comp, shaft, center) -> int:
     """
-    Sprawdza, czy pierwsze wiersze maski sa grotem: waski czubek, ktory stopniowo rozszerza sie
-    po obu stronach trzonu. Szeryf jest najszerszy na samym koncu, a choragiewka cyfry 1 jednostronna.
+    Sprawdza, czy pierwsze wiersze maski sa grotem: waski czubek, ktory stopniowo rozszerza sie po obu
+    stronach trzonu. Szeryf jest najszerszy na samym koncu, a choragiewka cyfry 1 jednostronna.
+    Zwraca liczbe wierszy do najszerszego miejsca grotu albo 0.
     """
     import numpy as np
 
     rows = [np.where(row)[0] for row in comp[:max(5, len(comp) // 2)]]
     if not len(rows[0]):
-        return False
+        return 0
     widths = [int(xs[-1] - xs[0]) + 1 if len(xs) else 0 for xs in rows]
     widest = max(widths)
     depth = widths.index(widest)
     if widest < max(7, 2 * shaft, shaft + 4) or depth < max(3, 0.25 * widest):
-        return False
+        return 0
     if widths[0] > max(shaft + 2, 0.5 * widest) or not 0.25 * widest <= widths[depth // 2] <= 0.9 * widest:
-        return False
+        return 0
     # Poprzeczka litery t, f lub znaku † pojawia sie skokowo, ramiona grotu rosna wiersz po wierszu.
     if max(b - a for a, b in zip(widths, widths[1:depth + 1])) > max(4, 0.3 * widest):
-        return False
+        return 0
     # Czubek lezy w osi trzonu. W kursywnej cyfrze 1 jest przesuniety w bok.
     if abs((rows[0][0] + rows[0][-1]) / 2 - center) > max(1.0, 0.08 * widest):
-        return False
+        return 0
+    # Ramiona rosna po obu stronach juz przed najszerszym miejscem. Gora litery t i flaga cyfry 1 tylko po jednej.
+    xs = rows[round(0.65 * depth)]
+    if min(center - xs[0], xs[-1] - center) < shaft / 2 + 0.08 * widest:
+        return 0
     xs = rows[depth]
-    return bool(min(center - xs[0], xs[-1] - center) >= 0.3 * widest)
+    return depth if min(center - xs[0], xs[-1] - center) >= 0.3 * widest else 0
+
+
+def is_arrow_shaft(comp, shaft, top, bottom):
+    """
+    Miedzy grotami (top i bottom to ich dlugosci, 0 oznacza brak) trzon jest prosty i rowny, a koniec
+    bez grotu tepy. Litery maja tam szeryf, zawiniecie albo kropke, a w kursywie pochyly trzon.
+    """
+    import numpy as np
+
+    def past_head(side, depth):
+        """Zadziory grotu siegaja za jego najszersze miejsce, ale niedaleko."""
+        end = depth
+        while depth and end < min(len(side), int(1.6 * depth) + 3) and np.ptp(np.where(side[end])[0]) + 1 > shaft + 2:
+            end += 1
+        return end
+
+    h = len(comp)
+    if not comp.any(axis=1).all():
+        return False
+    rows = [np.where(row)[0] for row in comp[past_head(comp, top):h - past_head(comp[::-1], bottom)]]
+    if len(rows) < 4:
+        return False
+    centers = [(xs[0] + xs[-1]) / 2 for xs in rows]
+    part = max(1, len(rows) // 4)
+    if abs(np.mean(centers[:part]) - np.mean(centers[-part:])) > max(1.0, 0.04 * h):
+        return False
+    widths = [xs[-1] - xs[0] + 1 for xs in rows]
+    inner = widths[2:-2] or widths  # Konce kresek bywaja zaokraglone.
+    return max(widths) <= shaft + 2 and max(inner) - min(inner) <= 2
 
 
 def in_text_line(box, stats):
@@ -569,9 +603,9 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         shaft_cy = float(mid_ys.mean())
         if not (0.20 * h <= shaft_cy <= 0.80 * h):
             continue
-        has_left = is_arrow_head(comp.T, mid_med, shaft_cy)
-        has_right = is_arrow_head(comp.T[::-1], mid_med, shaft_cy)
-        if not (has_left or has_right):
+        has_left = arrow_head(comp.T, mid_med, shaft_cy)
+        has_right = arrow_head(comp.T[::-1], mid_med, shaft_cy)
+        if not (has_left or has_right) or not is_arrow_shaft(comp.T, mid_med, has_left, has_right):
             continue
 
         long_thr = max(95, int(W * 0.10))
@@ -608,9 +642,11 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         shaft_cx = float(np.where(comp[tip_h:h - tip_h, :].any(axis=0))[0].mean())
         if not (0.20 * w <= shaft_cx <= 0.80 * w):
             continue
-        has_top = is_arrow_head(comp, mid_med, shaft_cx)
-        has_bot = is_arrow_head(comp[::-1], mid_med, shaft_cx)
+        has_top = arrow_head(comp, mid_med, shaft_cx)
+        has_bot = arrow_head(comp[::-1], mid_med, shaft_cx)
         if not (has_top or has_bot) or in_text_line((x, y, w, h), stv):
+            continue
+        if not is_arrow_shaft(comp, mid_med, has_top, has_bot):
             continue
 
         if has_top and has_bot:
