@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import ocr_silnik as engine
+import ocr_uklad
 from test_obraz import FONTS, bgr
 
 H = 2526
@@ -34,7 +35,7 @@ class Kolejnosc(unittest.TestCase):
                                  ["lewa", "prawa"])
 
     def test_dwie_ramki_w_komorce(self):
-        self.assertEqual(engine.format_cell_lines([(22.4, 90, "prawa"), (22.6, 5, "lewa")]), ["lewa prawa"])
+        self.assertEqual(ocr_uklad.format_cell_lines([(22.4, 90, "prawa"), (22.6, 5, "lewa")]), ["lewa prawa"])
 
     def test_indeks_gorny_i_inicjal(self):
         self.assertEqual(slowa([ramka(300, 100, "tekst", 600), ramka(296, 705, "7", 12, 15), ramka(300, 730, "dalej", 300)]),

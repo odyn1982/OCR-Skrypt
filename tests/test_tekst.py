@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 import ocr_silnik as engine
+import ocr_uklad
 import ocr_text
 
 SEP = '<hr class="footnote-sep"/>'
@@ -75,9 +76,16 @@ class Dywizy(unittest.TestCase):
                          "Lata 1914-1918 oraz trzy- i czterokrotny wzrost.")
 
     def test_komorka_tabeli(self):
-        lines = engine.format_cell_lines([(10, 5, "nowy pro-"), (50, 5, "ces i przełożony-"), (90, 5, "podwładny")])
+        lines = ocr_uklad.format_cell_lines([(10, 5, "nowy pro-"), (50, 5, "ces i przełożony-"), (90, 5, "podwładny")])
         self.assertEqual(gotowe(["| A |\n| --- |\n| " + "<br/>".join(lines) + " |"]),
                          "| A |\n| --- |\n| nowy proces i przełożony-podwładny |")
+
+    def test_miekki_dywiz_z_modelu(self):
+        """Model może zwrócić dywiz przeniesienia jako znak U+00AD."""
+        page = [{"rec_texts": ["Opis orga\u00ad", "nizacji pracy."],
+                 "rec_polys": [[[100, y], [900, y], [900, y + 34], [100, y + 34]] for y in (300, 342)]}]
+        items = [(y0, x0, text, x1, y1) for y0, x0, y1, x1, text in ocr_uklad.extract_lines_with_boxes(page)]
+        self.assertEqual(gotowe([engine.assemble_page_markdown(items, 2526)]), "Opis organizacji pracy.")
 
     def test_surowa_strona_nie_zalezy_od_slownika(self):
         """Pamięć podręczna przechowuje miejsce podziału, a rozstrzyga je dopiero skład książki."""

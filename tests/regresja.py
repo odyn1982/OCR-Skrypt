@@ -28,7 +28,7 @@ def reference(m, dataset):
         v = item["input"]
         op = item["operation"]
         lex = set(v.get("lexicon", []))
-        c = m.PolishOCRCorrector(lex.__contains__)
+        c = ocr_slownik.PolishOCRCorrector(lex.__contains__)
         if op == "heuristics":
             value = m.heuristic_cleanup_markdown(v["text"])[0]
         elif op == "dictionary":
@@ -53,7 +53,7 @@ def reference(m, dataset):
         elif op == "typography":
             value = m.apply_polish_html_typography(v["html"])
         elif op == "quotePlacement":
-            value = m._insert_opening_quote_at_rel_x(v["text"], v["relativeX"])[0]
+            value = ocr_uklad._insert_opening_quote_at_rel_x(v["text"], v["relativeX"])[0]
         else:
             raise ValueError(op)
         check(item["id"], item["reason"], value, item["expected"])
@@ -78,7 +78,7 @@ def text_tests(m):
                                     (240, 400, "D")], 1000).split(), list("ABCD"))
     check("S06", "Pusta strona pomiędzy dwoma urywkami", m.unwrap_cross_page_paragraphs(
         ["opis", "", "dalszy"]), ["opis", "", "dalszy"])
-    check("S07", "Dywiz w komórce", [m.ocr_text.resolve_breaks(s) for s in m.format_cell_lines([(10, 5, "biało-"), (50, 5, "czerwony")])],
+    check("S07", "Dywiz w komórce", [m.ocr_text.resolve_breaks(s) for s in ocr_uklad.format_cell_lines([(10, 5, "biało-"), (50, 5, "czerwony")])],
           ["biało-czerwony"])
     check("H07", "Zachowanie listy Markdown przy korekcie tekstu",
           m.heuristic_cleanup_markdown("- element")[0], "- element")
@@ -87,7 +87,7 @@ def text_tests(m):
     check("H09", "Nienaruszony odstęp wymuszający złamanie wiersza w Markdown",
           m.heuristic_cleanup_markdown("Wers  \nDrugi")[0], "Wers  \nDrugi")
     check("Q02", "Podwójny przecinek tuż przy słowie, tylko funkcja wstawiania",
-          m._insert_opening_quote_at_rel_x(",,tekst”", 0.25)[0], "„tekst”")
+          ocr_uklad._insert_opening_quote_at_rel_x(",,tekst”", 0.25)[0], "„tekst”")
 
 
 def dictionaries(m, folder, work):
@@ -99,7 +99,7 @@ def dictionaries(m, folder, work):
     dic = (local / "pl_PL.dic").read_text(encoding="iso-8859-2").splitlines()
     check("D07", "Liczba wierszy danych DIC a deklaracja w pierwszym wierszu", len(dic) - 1, int(dic[0]))
     stream = io.StringIO()
-    with contextlib.redirect_stdout(stream), patch.object(m, "download_sjp_odm", return_value=False) as sjp:
+    with contextlib.redirect_stdout(stream), patch.object(ocr_slownik, "download_sjp_odm", return_value=False) as sjp:
         c = m.load_polish_corrector(work)
     check("D08", "Próba pobrania brakującego SJP przy ładowaniu lokalnym, bez wywołania sieci",
           sjp.call_count, 0)
@@ -144,7 +144,7 @@ def vision(m):
     for idx, (kind, first, last) in enumerate([("tl_br", 1, 118), ("bl_tr", 118, 1)], 4):
         crop = blank()[:120, :240].copy()
         cv2.line(crop, (1, first), (238, last), (0, 0, 0), 2)
-        diag = m.detect_diagonal_split(crop)
+        diag = ocr_obraz.detect_diagonal_split(crop)
         check("V%02d" % idx, "Przekątna " + kind, diag[0] if diag else None, kind)
     a = blank()
     cv2.line(a, (80, 890), (310, 890), (0, 0, 0), 2)
@@ -470,7 +470,7 @@ def edge_tests(m, w):
     page = io.BytesIO(b'<a href="sjp-odm-proba.zip">ok</a>')
     with patch("urllib.request.urlopen", side_effect=[page, io.BytesIO(archive.getvalue())]), \
          contextlib.redirect_stdout(io.StringIO()):
-        downloaded = m.download_sjp_odm(w / "download")
+        downloaded = ocr_slownik.download_sjp_odm(w / "download")
     check("D13", "Przyjęcie maleńkiego pliku SJP, którego później nie załaduje korektor",
           downloaded, False)
     dummy = w / "niewlasciwy"
@@ -479,7 +479,7 @@ def edge_tests(m, w):
         (dummy / name).write_bytes(b"nieprawidlowy format\n" * 5500)
     with patch("urllib.request.urlopen", side_effect=OSError("offline")), contextlib.redirect_stdout(io.StringIO()):
         check("D14", "Czy kontrola rozmiaru uznała nieprawidłową parę słowników za gotową?",
-              m.ensure_polish_dict_files(dummy), False)
+              ocr_slownik.ensure_polish_dict_files(dummy), False)
         result = m.download_all_polish_dicts(w / "offline")
     check("D15", "Funkcja zbiorczego pobierania sygnalizuje błąd wywołującemu przy braku obu źródeł",
           result is False, True)
@@ -501,13 +501,16 @@ def edge_tests(m, w):
           1000, [(790, '<hr class="footnote-sep"/>')]), True)
     check("H10", "Usunięcie przypadkowego dywizu przed wyrazem jest",
           m.heuristic_cleanup_markdown("natomiast-jest")[0], "natomiast jest")
-    check("D16", "Przywrócenie początkowej wielkiej litery", m.apply_case_pattern("Laka", "łąka"), "Łąka")
+    check("D16", "Przywrócenie początkowej wielkiej litery", ocr_slownik.apply_case_pattern("Laka", "łąka"), "Łąka")
 
 
 if __name__ == "__main__":
     folder = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(folder))
+    import ocr_obraz
     import ocr_silnik as engine
+    import ocr_slownik
+    import ocr_uklad
     DATA = json.loads((folder / "tests" / "Przypadki_v18.json").read_text(encoding="utf-8"))
     reference(engine, DATA)
     text_tests(engine)

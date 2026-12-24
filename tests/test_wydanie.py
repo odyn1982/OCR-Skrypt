@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -190,7 +191,7 @@ class Wersja(unittest.TestCase):
     def test_jeden_plik_z_numerem(self):
         """Kolejne wydanie wymaga zmiany pliku VERSION, notatek i zrzutów, nie kodu."""
         version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        out = subprocess.run([os.sys.executable, "-B", "ocr_silnik.py", "--version"], cwd=ROOT,
+        out = subprocess.run([sys.executable, "-B", "ocr_silnik.py", "--version"], cwd=ROOT,
                              capture_output=True, encoding="utf-8", timeout=60).stdout
         self.assertEqual(out.strip(), "OCR-Skrypt v" + version)
         self.assertTrue((ROOT / "docs" / f"WYDANIE-v{version}.md").is_file())
