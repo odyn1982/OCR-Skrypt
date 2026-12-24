@@ -484,7 +484,7 @@ def arrow_head(comp, shaft, center) -> int:
     if widths[0] > max(shaft + 2, 0.5 * widest) or not 0.25 * widest <= widths[depth // 2] <= 0.9 * widest:
         return 0
     # Poprzeczka litery t, f lub znaku † pojawia sie skokowo, ramiona grotu rosna wiersz po wierszu.
-    if max(b - a for a, b in zip(widths, widths[1:depth + 1])) > max(4, 0.3 * widest):
+    if max(b - a for a, b in zip(widths, widths[1:depth + 1])) > max(3, 0.3 * widest):
         return 0
     # Czubek lezy w osi trzonu. W kursywnej cyfrze 1 jest przesuniety w bok.
     if abs((rows[0][0] + rows[0][-1]) / 2 - center) > max(1.0, 0.08 * widest):
@@ -627,6 +627,9 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         if inside_any(x, y, w, h, diag_boxes):
             continue
         comp = (labv[y:y + h, x:x + w] == i)
+        # Domkniecie laczy przerwane kreski, ale tez wykrzyknik z jego kropka.
+        if not (comp & (bw[y:y + h, x:x + w] > 0)).any(axis=1).all():
+            continue
         row_w = comp.sum(axis=1)
         tip_h = min(12, max(5, h // 3))
         mid_rows = row_w[tip_h:h - tip_h]
@@ -639,7 +642,8 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
         if (mid_rows > 0).mean() < 0.85:
             continue
 
-        shaft_cx = float(np.where(comp[tip_h:h - tip_h, :].any(axis=0))[0].mean())
+        # Os to srodek typowego wiersza. Haczyk litery J nie moze jej przesunac.
+        shaft_cx = float(np.median([(xs[0] + xs[-1]) / 2 for xs in map(np.flatnonzero, comp[tip_h:h - tip_h]) if len(xs)]))
         if not (0.20 * w <= shaft_cx <= 0.80 * w):
             continue
         has_top = arrow_head(comp, mid_med, shaft_cx)

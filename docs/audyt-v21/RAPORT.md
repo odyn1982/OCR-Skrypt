@@ -19,7 +19,7 @@ Naprawiono 28 z 30 ustaleń. M12 jest naprawione częściowo, a N5 pozostało be
 
 | ID | Stan | Uwagi |
 |---|---|---|
-| K1 | naprawione | 0 pomyłek na 20 480 samotnych znakach w 16 krojach Microsoftu. Po rozmyciu i obrocie zostały 3 na 16 632. Ceną jest pomijanie około 4% prawdziwych strzałek więcej niż w pierwszej wersji poprawki. |
+| K1 | naprawione | 0 pomyłek na 20 480 samotnych znakach w 16 krojach Microsoftu. Po rozmyciu i obrocie została 1 na 16 632. Ceną jest pomijanie około 4% prawdziwych strzałek więcej niż w pierwszej wersji poprawki. |
 | K2 | naprawione | Strona, której nie odczytano, dostaje w książce znacznik i trafia na listę do sprawdzenia. |
 | W1 | naprawione | 0 błędów w tych samych 1600 podziałach. Na 4590 podziałach losowych haseł słownika zostały 42 błędy, głównie w złożeniach na „-o”, np. „mikroczujnik”. „Ping-pong” nadal traci łącznik. |
 | W2–W5, M1–M8 | naprawione | |
