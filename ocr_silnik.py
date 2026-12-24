@@ -923,9 +923,53 @@ def grid_angle(img):
     angles = [((math.degrees(math.atan2(y2-y1, x2-x1)) + 45) % 90 - 45)
               for x1, y1, x2, y2 in segments.reshape(-1, 4)]
     angle = float(np.median(angles))
-    if len(angles) < 3 or not 0.4 <= abs(angle) <= 8 or np.median(np.abs(np.array(angles) - angle)) > 1:
+    # Jedna gruba kreska daje kilka odcinkow. Licz rozne linie, czyli rozne odleglosci od poczatku ukladu.
+    lines = set()
+    for x1, y1, x2, y2 in segments.reshape(-1, 4):
+        flat = abs(x2 - x1) >= abs(y2 - y1)
+        across = math.radians(angle + (90 if flat else 0))
+        offset = math.cos(across) * (x1 + x2) / 2 + math.sin(across) * (y1 + y2) / 2
+        if not any(kind == flat and abs(offset - other) <= 12 for kind, other in lines):
+            lines.add((flat, offset))
+    if len(lines) < 3 or not 0.4 <= abs(angle) <= 8 or np.median(np.abs(np.array(angles) - angle)) > 1:
         return 0.0
     return angle
+
+
+def text_angle(gray):
+    """
+    Pochylenie wierszy tekstu w stopniach (dodatnie = wiersze opadaja w prawo) albo None, gdy strona
+    ma za malo liter. Przy wlasciwym kacie dolne krawedzie liter ukladaja sie w kilkadziesiat ostrych linii.
+    """
+    import cv2
+    import numpy as np
+
+    height, width = gray.shape
+    _, _, stats, _ = cv2.connectedComponentsWithStats((gray < 160).astype(np.uint8), connectivity=8)
+    x, y, w, h = stats[1:, 0], stats[1:, 1], stats[1:, 2], stats[1:, 3]
+    letters = (h > .004 * height) & (h < .03 * height) & (w > .002 * width) & (w < .1 * width)
+    if letters.sum() < 150:
+        return None
+    centers, bottoms = (x + w / 2)[letters], (y + h)[letters]
+
+    def score(angle):
+        level = np.round((bottoms - math.tan(math.radians(angle)) * centers) / 2).astype(int)
+        return float((np.bincount(level - level.min()) ** 2.).sum())
+
+    coarse = {angle: score(angle) for angle in np.arange(-6, 6.1, .2)}
+    best = max(coarse, key=coarse.get)
+    if coarse[best] < 1.5 * float(np.median(list(coarse.values()))):
+        return None
+    return float(max(np.arange(best - .2, best + .21, .05), key=score))
+
+
+def page_angle(img):
+    """Kat, o ktory trzeba obrocic strone. Obrot rozmywa obraz, wiec prosta strona pozostaje bez zmian."""
+    import cv2
+    angle = text_angle(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    if angle is None:
+        return grid_angle(img)
+    return angle if abs(angle) >= 0.3 else 0.0
 
 
 def deskew_page(img, angle=None):
@@ -939,7 +983,7 @@ def deskew_page(img, angle=None):
     co, si = abs(matrix[0, 0]), abs(matrix[0, 1])
     width, height = math.ceil(w * co + h * si), math.ceil(w * si + h * co)
     matrix[:, 2] += ((width-w)/2, (height-h)/2)
-    return cv2.warpAffine(img, matrix, (width, height), borderValue=(255, 255, 255))
+    return cv2.warpAffine(img, matrix, (width, height), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255))
 
 
 def detect_tables_with_cells(img_bgr, *, aligned=False) -> list[dict]:
@@ -1432,44 +1476,38 @@ def detect_standalone_arrows(img_bgr, exclude_bboxes: list[tuple[int, int, int, 
 
 
 def extract_lines_from_result(res_list) -> list[tuple[float, float, str]]:
-    import numpy as np
-    items: list[tuple[float, float, str]] = []
-    for res in res_list:
-        if res is None:
-            continue
-        data = res.json["res"] if hasattr(res, "json") and isinstance(res.json, dict) and "res" in res.json else res
-        if isinstance(data, dict) and "rec_texts" in data:
-            texts = data.get("rec_texts")
-            if texts is None:
-                continue
-            polys = data.get("rec_polys")
-            if polys is None or not len(polys):
-                polys = data.get("dt_polys")
-            if polys is None:
-                polys = []
-            for idx, txt in enumerate(texts):
-                t = str(txt).strip()
-                if not t:
-                    continue
-                if idx < len(polys) and len(polys[idx]) > 0:
-                    pts = np.asarray(polys[idx], dtype=np.float32)
-                    y_top = float(pts[:, 1].min())
-                    x_left = float(pts[:, 0].min())
-                else:
-                    y_top, x_left = None, None
-                items.append((y_top, x_left, t))
-        elif isinstance(data, list):
-            for entry in data:
-                if not entry or len(entry) < 2:
-                    continue
-                box, rec = entry[0], entry[1]
-                t = str(rec[0]).strip() if isinstance(rec, (list, tuple)) else str(rec).strip()
-                if not t:
-                    continue
-                pts = np.asarray(box, dtype=np.float32)
-                items.append((float(pts[:, 1].min()), float(pts[:, 0].min()), t))
-    return items
+    """Wyciaga (y0, x0, tekst, x1, y1) z wyniku PaddleOCR. Bez geometrii polozenie jest rowne None."""
+    return [(y0, x0, t, x1, y1) if y0 is not None else (None, None, t)
+            for y0, x0, y1, x1, t in extract_lines_with_boxes(res_list)]
 
+
+def group_rows(items, tolerance: float = 16.0) -> list[list]:
+    """
+    Laczy fragmenty (y0, x0, tekst[, x1, y1]) w wiersze ulozone od gory, a w wierszu od lewej.
+    Znane wysokosci odrozniaja indeks gorny i inicjal od sasiedniego wiersza. Bez nich liczy sie odstep.
+    """
+    heights = sorted(it[4] - it[0] for it in items if len(it) == 5)
+    typical = heights[len(heights) // 2] if heights else 0
+
+    def belongs(row, it):
+        near = min(row, key=lambda other: abs(other[1] - it[1]))
+        if len(near) < 5 or len(it) < 5:
+            return abs(row[0][0] - it[0]) <= tolerance
+        low, tall = sorted((near[4] - near[0], it[4] - it[0]))
+        overlap = min(near[4], it[4]) - max(near[0], it[0])
+        level = abs(near[0] - it[0]) <= .55 * low or (
+            tall <= 1.8 * typical and overlap >= (.3 if low < .7 * typical else .6) * low)
+        shared = min(near[3], it[3]) - max(near[1], it[1])
+        return level and shared <= .5 * min(near[3] - near[1], it[3] - it[1])
+
+    rows: list[list] = []
+    for it in sorted(items, key=lambda i: i[0]):
+        row = next((r for r in reversed(rows[-3:]) if belongs(r, it)), None)
+        if row is None:
+            rows.append([it])
+        else:
+            row.append(it)
+    return [sorted(row, key=lambda i: i[1]) for row in rows]
 
 
 def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float, str]]:
@@ -1740,8 +1778,9 @@ def _insert_opening_quote_at_rel_x(text: str, rel_x: float, max_char_idx: int | 
 def restore_visual_opening_quotes(
     img_bgr,
     box_items: list[tuple[float, float, float, float, str]],
-) -> list[tuple[float, float, str]]:
+) -> list[tuple]:
     """
+    Zwraca (y0, x0, tekst, x1, y1) w kolejnosci czytania wierszy.
     Dla kazdego wiersza z niedomknietym cudzyslowem zamykajacym (" lub ” bez poprzedzajacego „)
     sprawdza wizualnie wyprostowany wycinek tego wiersza (a dla cytatow przeniesionych miedzy
     wierszami takze poprzedni wiersz w tym samym akapicie) i wstawia znak „ dokladnie
@@ -1758,7 +1797,8 @@ def restore_visual_opening_quotes(
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape
 
-    sorted_items = sorted(box_items, key=lambda it: (round(it[0] / 14.0), it[1]))
+    sorted_items = [(y0, x0, y1, x1, t) for row in group_rows([(y0, x0, t, x1, y1) for y0, x0, y1, x1, t in box_items])
+                    for y0, x0, t, x1, y1 in row]
     texts = [it[4] for it in sorted_items]
 
     open_depth = 0
@@ -1841,7 +1881,7 @@ def restore_visual_opening_quotes(
                             texts[idx - 1] = new_pt
                             inserted = True
 
-    return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
+    return [(y0, x0, text, x1, y1) for (y0, x0, y1, x1, _), text in zip(sorted_items, texts)]
 
 
 def format_cell_lines(items):
@@ -1850,18 +1890,7 @@ def format_cell_lines(items):
         return []
     if any(x[0] is None for x in items):
         return [x[2] for x in items]
-    items_sorted = sorted(items, key=lambda it: (round(it[0] / 15.0), it[1]))
-    raw_lines: list[str] = []
-    cur_y = items_sorted[0][0]
-    cur_parts = [items_sorted[0][2]]
-    for y, _x, t in items_sorted[1:]:
-        if abs(y - cur_y) <= 15.0:
-            cur_parts.append(t)
-        else:
-            raw_lines.append(" ".join(cur_parts))
-            cur_y = y
-            cur_parts = [t]
-    raw_lines.append(" ".join(cur_parts))
+    raw_lines = [" ".join(it[2] for it in row) for row in group_rows(items, 15.0)]
 
     # Polacz wyrazy dzielone myslnikiem miedzy wierszami w tej samej komorce
     merged: list[str] = []
@@ -2018,60 +2047,164 @@ def ocr_table_to_markdown(img_bgr, table_info: dict, ocr_predict_fn, hi_img_bgr=
     return "\n".join(html_lines)
 
 
-def assemble_page_markdown(
-    items: list[tuple[float, float, str]],
-    img_h: int,
-    table_blocks: list[tuple[float, str]] | None = None,
-) -> str:
+PAGE_NUMBER = re.compile(r"(?:[-–—]\s*)?\d{1,3}(?:\s*[-–—])?")
+
+
+def find_gutter(rows, blocks):
     """
-    Sklada akapity tekstu i wykryte tabele w prawidlowej kolejnosci z gory na dol.
+    Lewa krawedz prawej szpalty albo None. Szpalty to dwa pasy pelnych wierszy z pusta przerwa miedzy nimi.
+    Spis tresci, lista pojec i wiersz rozciety przez detektor nie spelniaja tych warunkow.
+    """
+    items = [it for row in rows for it in row]
+    left, right = min(it[1] for it in items), max(it[3] for it in items)
+    span = max(1.0, right - left)
+
+    def width(it):
+        return it[3] - it[1]
+
+    def median(values):
+        return sorted(values)[len(values) // 2]
+
+    def is_columns(lhs, rhs, gutter):
+        few, many = sorted((len(lhs), len(rhs)))
+        if few < 2 or many < 4 or (few < 3 and many < 8):
+            return False
+        for side in (lhs, rhs):
+            typical = median([width(it) for it in side])
+            if typical < .22 * span or typical < .55 * (max(it[3] for it in side) - min(it[1] for it in side)):
+                return False
+        if sum(bool(re.fullmatch(r"[\divxlcm\s.,–—-]+", it[2], re.IGNORECASE)) for it in rhs) * 2 > len(rhs):
+            return False
+        if sum(abs(it[1] - gutter) <= .02 * span for it in rhs) * 2 < len(rhs):
+            return False
+        return max(min(it[0] for it in side) for side in (lhs, rhs)) < min(max(it[0] for it in side) for side in (lhs, rhs))
+
+    best, best_score = None, 0
+    for gutter in sorted({round(it[1]) for it in items if .2 * span < it[1] - left < .85 * span}):
+        score = 0
+        for band in split_bands(rows, blocks, gutter):
+            if band[0] == "columns":
+                lhs, rhs = ([it for row in side for it in row] for side in band[1:3])
+                if is_columns(lhs, rhs, gutter):
+                    score += len(lhs) + len(rhs)
+        if score > best_score:
+            best, best_score = gutter, score
+    return best
+
+
+def split_bands(rows, blocks, gutter):
+    """
+    Dzieli strone z gory na dol na pasy ("full", wiersze, bloki) oraz
+    ("columns", lewe wiersze, prawe wiersze, lewe bloki, prawe bloki).
+    """
+    heights = sorted(it[4] - it[0] for row in rows for it in row)
+    slack = .3 * heights[len(heights) // 2]
+
+    def side(x0, x1):
+        return "left" if x1 <= gutter + slack else "right" if x0 >= gutter - slack else "full"
+
+    elements = []
+    for row in rows:
+        parts = {"left": [], "right": [], "full": []}
+        for it in row:
+            parts[side(it[1], it[3])].append(it)
+        if parts["full"]:
+            elements.append((row[0][0], "full", "row", row))
+        else:
+            elements.extend((row[0][0], name, "row", parts[name]) for name in ("left", "right") if parts[name])
+    for block in blocks:
+        elements.append((block[0], side(*block[2:]) if len(block) == 4 else "full", "block", block))
+    elements.sort(key=lambda e: e[0])
+
+    bands, current = [], []
+
+    def close():
+        if not current:
+            return
+        pick = lambda name, kind: [e[3] for e in current if e[1] == name and e[2] == kind]
+        if {"left", "right"} <= {e[1] for e in current}:
+            bands.append(("columns", pick("left", "row"), pick("right", "row"),
+                          pick("left", "block"), pick("right", "block")))
+        else:
+            add_full(current)
+        current.clear()
+
+    def add_full(group):
+        if not (bands and bands[-1][0] == "full"):
+            bands.append(("full", [], []))
+        for e in group:
+            bands[-1][1 if e[2] == "row" else 2].append(e[3])
+
+    for element in elements:
+        if element[1] == "full":
+            close()
+            add_full([element])
+        else:
+            current.append(element)
+    close()
+    return bands
+
+
+def reading_order(items, blocks, img_h):
+    """Kolejnosc czytania: lista (wiersze, bloki), po jednej pozycji na szpalte lub pas pelnej szerokosci."""
+    rows = group_rows(items)
+    if not rows:
+        return [(rows, blocks)]
+    if any(len(it) < 5 for it in items):
+        # Bez szerokosci ramek wystarcza tylko wyrazna, powtarzalna przerwa miedzy poczatkami wierszy.
+        coords = sorted(it[1] for it in items)
+        gap, mid = max(((b - a, (a + b) / 2) for a, b in zip(coords, coords[1:])), default=(0, 0))
+        lhs, rhs = [it for it in items if it[1] < mid], [it for it in items if it[1] >= mid]
+        if (not blocks and gap > .22 * img_h and min(len(lhs), len(rhs)) >= max(2, .5 * max(len(lhs), len(rhs)))
+                and not all(PAGE_NUMBER.fullmatch(it[2]) for it in rhs)):
+            return [(group_rows(lhs), []), (group_rows(rhs), [])]
+        return [(rows, blocks)]
+    gutter = find_gutter(rows, blocks)
+    if gutter is None:
+        return [(rows, blocks)]
+    streams = []
+    for band in split_bands(rows, blocks, gutter):
+        if band[0] == "full":
+            streams.append(band[1:])
+        else:
+            _, lhs, rhs, left_blocks, right_blocks = band
+            for side, side_blocks in ((lhs, left_blocks), (rhs, right_blocks)):
+                streams.extend(reading_order([it for row in side for it in row], side_blocks, img_h))
+    return streams
+
+
+def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tuple] | None = None) -> str:
+    """
+    Sklada akapity tekstu, tabele i przypisy w kolejnosci czytania.
+    items: (y0, x0, tekst) albo (y0, x0, tekst, x1, y1); table_blocks: (y0, markdown) albo (y0, markdown, x0, x1).
     """
     table_blocks = sorted(table_blocks or [], key=lambda tb: tb[0])
 
     if any(x[0] is None for x in items):
-        return "\n\n".join([x[2] for x in items] + [block for _, block in table_blocks])
-    # Usuwamy tylko odizolowane numery stron. Treść dolnej strefy jest chroniona.
-    has_notes = any("footnote-sep" in t for _, t in table_blocks)
-    body_items = [(y, x, t) for y, x, t in items if not (
-        re.fullmatch(r"\d{1,3}", t) and (y < .10 * img_h or (not has_notes and y > .93 * img_h)))]
-    if not body_items and not table_blocks:
-        body_items = items
-    # Szukaj powtarzalnej, szerokiej przerwy między kolumnami.
-    if not table_blocks and len(body_items) >= 4:
-        coords = sorted(x for _, x, _ in body_items)
-        gap, mid = max((b-a, (a+b)/2) for a,b in zip(coords, coords[1:]))
-        if gap > .22 * img_h:
-            lhs = [i for i in body_items if i[1] < mid]
-            rhs = [i for i in body_items if i[1] >= mid]
-            if (min(len(lhs), len(rhs)) >= 2 and
-                max(min(i[0] for i in col) for col in [lhs, rhs]) <
-                min(max(i[0] for i in col) for col in [lhs, rhs])):
-                return "\n\n".join(assemble_page_markdown(col, img_h) for col in (lhs, rhs))
-    # Zgrupuj elementy w wiersze tekstu (y, x, line_txt)
-    lines: list[tuple[float, float, str]] = []
-    if body_items:
-        body_items.sort(key=lambda it: (round(it[0] / 16.0), it[1]))
-        cur_y, cur_x, cur_parts = body_items[0][0], body_items[0][1], [body_items[0][2]]
-        for y, x, t in body_items[1:]:
-            if abs(y - cur_y) <= 16.0:
-                cur_parts.append(t)
-            else:
-                lines.append((cur_y, cur_x, " ".join(cur_parts)))
-                cur_y, cur_x, cur_parts = y, x, [t]
-        lines.append((cur_y, cur_x, " ".join(cur_parts)))
-
-    min_x = min((x for _, x, _ in lines), default=0.0)
-
-    # Polacz strumien linii tekstu i blokow tabel wedlug pozycji pionowej y
-    events: list[tuple[float, str, object]] = []
-    for y, x, txt in lines:
-        events.append((y, "line", (x, txt)))
-    for ty, t_md in table_blocks:
-        events.append((ty, "table", t_md))
-    events.sort(key=lambda ev: ev[0])
+        return "\n\n".join([x[2] for x in items] + [block[1] for block in table_blocks])
+    note_y = min((block[0] for block in table_blocks if "footnote-sep" in block[1]), default=None)
+    body = [it for it in items if note_y is None or it[0] <= note_y]
+    note_rows = group_rows([it for it in items if note_y is not None and it[0] > note_y])
+    # Usuwamy tylko odizolowane numery stron. Tresc dolnej strefy jest chroniona.
+    body = [it for it in body if not (PAGE_NUMBER.fullmatch(it[2]) and (
+        it[0] < .10 * img_h or (note_y is None and it[0] > .93 * img_h)))]
+    if len(note_rows) > 1 and len(note_rows[-1]) == 1 and PAGE_NUMBER.fullmatch(note_rows[-1][0][2]):
+        # Numer strony pod przypisami stoi poza ich lewym marginesem albo w wiekszym odstepie.
+        last, above = note_rows[-1][0], note_rows[:-1]
+        starts = [row[0][0] for row in above]
+        pitch = min((b - a for a, b in zip(starts, starts[1:])), default=.016 * img_h)
+        if last[1] - min(row[0][1] for row in above) > 22 or last[0] - starts[-1] > 1.8 * pitch:
+            note_rows.pop()
+    if not body and not table_blocks:
+        body = items
+    streams = reading_order(body, [b for b in table_blocks if note_y is None or b[0] < note_y], img_h)
+    if note_y is not None:
+        streams.append((note_rows, [b for b in table_blocks if b[0] >= note_y]))
 
     blocks: list[str] = []
     cur_para = ""
+    para_lines: list[bool] = []  # czy kolejne wiersze biezacego akapitu sa wciete
+    heading_bottom = None        # dolna krawedz naglowka, ktory moze miec ciag dalszy w nastepnym wierszu
     in_footnotes = False
 
     def format_footnote_para(text: str) -> str:
@@ -2085,73 +2218,84 @@ def assemble_page_markdown(
     def flush_para():
         nonlocal cur_para
         if cur_para:
-            if in_footnotes:
-                blocks.append(format_footnote_para(cur_para))
-            else:
-                blocks.append(cur_para.strip())
+            blocks.append(format_footnote_para(cur_para) if in_footnotes else cur_para.strip())
             cur_para = ""
+        para_lines.clear()
 
-    for _y, kind, payload in events:
-        if kind == "table":
-            flush_para()
-            block_str = str(payload)
-            blocks.append(block_str)
-            if "footnote-sep" in block_str:
-                in_footnotes = True
-            continue
-
-        x, line_txt = payload
-        # Samodzielna strzalka pionowa (↓ / ↑ / ↕) zawsze jako osobny wiersz
-        if line_txt in ("↓", "↑", "↕"):
-            flush_para()
-            blocks.append(line_txt)
-            continue
-
-        # W sekcji przypisow dolnych (pod kreska) kazdy kolejny przypis zaczyna nowy mniejszy akapit
-        if in_footnotes:
-            is_new_fn = (
-                (x - min_x > 22.0)
-                or bool(re.match(r"^\d{1,3}[.)]?\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]", line_txt))
-            )
-            if not cur_para:
-                cur_para = line_txt
-            elif is_new_fn:
+    for rows, stream_blocks in streams:
+        lines = [(min(it[0] for it in row), row[0][1], " ".join(it[2] for it in row),
+                  max(it[3] for it in row) if len(row[0]) == 5 else None,
+                  max(it[4] for it in row) if len(row[0]) == 5 else None) for row in rows]
+        events = [(line[0], 0, i) for i, line in enumerate(lines)] + [(b[0], 1, b[1]) for b in stream_blocks]
+        for _y, is_block, payload in sorted(events, key=lambda e: e[:2]):
+            if is_block:
                 flush_para()
-                cur_para = line_txt
+                heading_bottom = None
+                blocks.append(payload)
+                in_footnotes = in_footnotes or "footnote-sep" in payload
+                continue
+
+            i = payload
+            y, x, line_txt, x1, y1 = lines[i]
+            near = lines[max(0, i - 8):i + 9]
+            margin = min(line[1] for line in near)
+            previous = lines[i - 1] if i else None
+            after_heading, heading_bottom = heading_bottom, None
+            # Samodzielna strzalka pionowa (↓ / ↑ / ↕) zawsze jako osobny wiersz
+            if line_txt in ("↓", "↑", "↕"):
+                flush_para()
+                blocks.append(line_txt)
+                continue
+
+            # W sekcji przypisow dolnych (pod kreska) kazdy kolejny przypis zaczyna nowy mniejszy akapit
+            if in_footnotes:
+                if cur_para and (x - margin > 22.0
+                                 or re.match(r"^\d{1,3}[.)]?\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]", line_txt)):
+                    flush_para()
+                cur_para = ocr_text.join_word(cur_para, line_txt) if cur_para else line_txt
+                continue
+
+            # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
+            if re.match(r"^(?:Tabela|Tabl\.|Rys\.|[ŹŻZ]r[óo]d[łli1][oa])(?:\s|:)", line_txt, re.IGNORECASE):
+                flush_para()
+                blocks.append(f"**{line_txt}**" if re.match(r"^(Tabela|Rys\.)\s", line_txt) else line_txt)
+                continue
+
+            is_upper = line_txt == line_txt.upper() and any(c.isalpha() for c in line_txt) and not line_txt.endswith(".")
+            part = re.match(r"^(CZĘŚĆ|ROZDZIAŁ)\b", line_txt)
+            if is_upper and not part and after_heading is not None and y - after_heading < .9 * (y1 - y):
+                blocks[-1] = ocr_text.join_word(blocks[-1], line_txt)
+                heading_bottom = y1
+                continue
+            if is_upper and len(line_txt) >= 6:
+                flush_para()
+                blocks.append(f"{'##' if part else '###'} {line_txt}")
+                heading_bottom = None if part else y1
+                continue
+
+            indented = x - margin > 26.0
+            ended = bool(re.search(r"[.!?:;…][”»)]?$", cur_para))
+            if not previous:
+                # Poczatek szpalty kontynuuje akapit, jesli zdanie jeszcze trwa.
+                is_new_para = indented or ended
+            elif indented:
+                # Kolejne wiersze bloku wcietego w calosci (cytat) tworza jeden akapit.
+                right = max((line[3] for line in near), default=0) if x1 is not None else 0
+                short = x1 is not None and previous[3] < right - .2 * (right - margin)
+                is_new_para = x - previous[1] > 13.0 or ended or short
             else:
-                cur_para = ocr_text.join_word(cur_para, line_txt)
-            continue
+                is_new_para = ended and len(para_lines) >= 2 and all(para_lines)
+            if re.match(r"^([•\-–—]|\d{1,2}[.)]|[a-z]\))\s+", line_txt):
+                # Myslnik otwiera pozycje listy lub kwestie, ale moze tez byc wtraceniem w srodku zdania.
+                following = lines[i + 1][2] if i + 1 < len(lines) else ""
+                aside = (re.match(r"[-–—]\s+[a-ząćęłńóśźż]", line_txt) and not indented and not ended
+                         and not re.match(r"[-–—•]\s", cur_para) and not re.match(r"[-–—•]\s", following))
+                is_new_para = is_new_para or not aside
 
-        # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
-        if re.match(r"^(?:Tabela|Tabl\.|Rys\.|[ŹŻZ]r[óo]d[łli1][oa])(?:\s|:)", line_txt, re.IGNORECASE):
-            flush_para()
-            blocks.append(f"**{line_txt}**" if re.match(r"^(Tabela|Rys\.)\s", line_txt) else line_txt)
-            continue
-
-        is_heading = (
-            len(line_txt) >= 6
-            and line_txt == line_txt.upper()
-            and any(c.isalpha() for c in line_txt)
-            and not line_txt.endswith(".")
-        )
-        if is_heading:
-            flush_para()
-            prefix = "## " if re.match(r"^(CZĘŚĆ|ROZDZIAŁ)\b", line_txt) else "### "
-            blocks.append(f"{prefix}{line_txt}")
-            continue
-
-        is_new_para = (
-            (x - min_x > 26.0)
-            or bool(re.match(r"^([•\-\–\—]|\d{1,2}[\.\)]|[a-z]\))\s+", line_txt))
-        )
-
-        if not cur_para:
-            cur_para = line_txt
-        elif is_new_para:
-            flush_para()
-            cur_para = line_txt
-        else:
-            cur_para = ocr_text.join_word(cur_para, line_txt)
+            if cur_para and is_new_para:
+                flush_para()
+            cur_para = ocr_text.join_word(cur_para, line_txt) if cur_para else line_txt
+            para_lines.append(indented)
 
     flush_para()
     return "\n\n".join(blocks)
@@ -2913,7 +3057,7 @@ def pp_page(doc, page_no, image, predict):
     import numpy as np
     # Wykryj kąt raz. Zastosuj tę samą geometrię na obu renderach.
     base = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
-    angle = grid_angle(base)
+    angle = page_angle(base)
     aligned = deskew_page(base, angle)
     del base
     height, width = aligned.shape[:2]
@@ -2934,10 +3078,10 @@ def pp_page(doc, page_no, image, predict):
                 warnings.warn(f"Strona {page_no}: niepełna tabela, powtarzam odczyt całego obszaru.")
                 retry = extract_lines_from_result(predict(aligned[y0:y1, x0:x1]))
                 if retry:
-                    block += "\n\n**Odczyt pomocniczy tabeli**\n\n" + " ".join(x[-1] for x in retry)
+                    block += "\n\n**Odczyt pomocniczy tabeli**\n\n" + " ".join(x[2] for x in retry)
                 else:
                     block += "\n\n[Tabela wymaga sprawdzenia na skanie]"
-            blocks.append((float(y0), block))
+            blocks.append((float(y0), block, x0, x1))
             masked[max(0, y0 - 2):y1 + 2, max(0, x0 - 2):x1 + 2] = 255
         for fy, (_, y, _, h) in rules:
             if any(box[3] > y for box in exclusions):
@@ -2950,9 +3094,10 @@ def pp_page(doc, page_no, image, predict):
                 padded = cv2.copyMakeBorder(preprocess_for_ocr(crop), pad, pad, pad, pad,
                                              cv2.BORDER_CONSTANT, value=(255, 255, 255))
                 boxes = extract_lines_with_boxes(predict(padded))
-                for cy, cx, text in restore_visual_opening_quotes(padded, boxes):
+                for cy, cx, text, *corner in restore_visual_opening_quotes(padded, boxes):
                     if cy is not None:
-                        notes.append(((start + max(0, cy - pad)) / ry, max(0, cx - pad) / rx, text))
+                        notes.append(((start + max(0, cy - pad)) / ry, max(0, cx - pad) / rx, text,
+                                      max(0, corner[0] - pad) / rx, (start + max(0, corner[1] - pad)) / ry))
             if notes:
                 blocks.append((fy, '<hr class="footnote-sep"/>'))
                 masked[max(0, y - 2):, :] = 255
@@ -2967,10 +3112,15 @@ def pp_page(doc, page_no, image, predict):
         boxes = extract_lines_with_boxes(predict(masked))
         if not boxes:
             warnings.warn(f"Strona {page_no}: nie rozpoznano części widocznej treści.")
-            blocks.append((float(height), ocr_text.review_note(page_no)))
+            # Znacznik nalezy do tresci strony, wiec stoi przed kreska przypisow.
+            blocks.append((min((b[0] for b in blocks if "footnote-sep" in b[1]), default=height) - 1.0,
+                           ocr_text.review_note(page_no)))
     items = restore_visual_opening_quotes(body, boxes)
     items.extend(notes)
-    items.extend((y, x, sym) for y, x, sym, _ in arrows)
+    if all(it[0] is not None for it in items):
+        items.extend((y, x, sym, box[0] + box[2], box[1] + box[3]) for y, x, sym, box in arrows)
+    else:
+        items.extend((None, None, sym) for _, _, sym, _ in arrows)
     return assemble_page_markdown(items, height, table_blocks=blocks)
 
 
