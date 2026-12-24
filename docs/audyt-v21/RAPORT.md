@@ -9,15 +9,32 @@ Dotychczasowe testy przechodzą, ale nie wykrywają dwóch błędów krytycznych
 1. Program usuwa z tekstu samodzielne „i”, „I” oraz „1” i wstawia strzałki, jeśli pismo przypomina Times o wielkości około 12 pt.
 2. Jedna pusta strona z kurzem albo ilustracja bez tekstu blokuje wydanie całej książki.
 
-Znaleziono 2 błędy krytyczne, 5 wysokich, 12 średnich i 11 niskich. Do czasu naprawy K1 trzeba porównywać wyniki ze skanem, szukając znaków ↓ ↑ ↕. Kod programu nie został zmieniony.
+Znaleziono 2 błędy krytyczne, 5 wysokich, 12 średnich i 11 niskich. Do czasu naprawy K1 trzeba porównywać wyniki ze skanem, szukając znaków ↓ ↑ ↕. Podczas audytu kod programu nie był zmieniany.
 
-Błędy K1–K2, W1–W5 i M1–M8 można odtworzyć skryptem [proby_audytu.py](proby_audytu.py). Obecnie wszystkie 18 prób bez modelu wykazuje błąd, próba K1 z modelem również. Po naprawach skrypt powinien zakończyć się kodem 0.
+Błędy K1–K2, W1–W5 i M1–M8 można odtworzyć skryptem [proby_audytu.py](proby_audytu.py). W v21 wszystkie 18 prób bez modelu wykazywało błąd, próba K1 z modelem również. W v22 żadna nie wykazuje błędu.
+
+## Stan napraw w v22
+
+Naprawiono 28 z 30 ustaleń. M12 jest naprawione częściowo, a N5 pozostało bez zmian. Numery wierszy w dalszej części raportu dotyczą zbadanego commitu v21.
+
+| ID | Stan | Uwagi |
+|---|---|---|
+| K1, K2 | naprawione | Strona, której nie odczytano, dostaje w książce znacznik i trafia na listę do sprawdzenia. |
+| W1 | naprawione | 0 błędów w tych samych 1600 podziałach. Na 4590 podziałach losowych haseł słownika zostały 42 błędy, głównie w złożeniach na „-o”, np. „mikroczujnik”. „Ping-pong” nadal traci łącznik. |
+| W2–W5, M1–M8 | naprawione | |
+| M9, M10 | naprawione, niesprawdzone na sprzęcie | Zmiany potwierdzają testy bez karty graficznej i bez systemu Windows. |
+| M11 | naprawione | CI używa Pythona 3.11 i 3.12 oraz prawdziwego modelu na CPU. Pokrycie instrukcji bez modelu wynosi 82%. |
+| M12 | częściowo | Dodano informację o licencji słownika. Licencję kodu musi wybrać właściciel repozytorium. |
+| N1–N4, N7–N10 | naprawione | Z `ocr_silnik.py` wydzielono pięć modułów, zostały w nim 983 wiersze. |
+| N5 | bez zmian | Zakres porządków właściciel ustawił świadomie. Ochronę gałęzi `main` włącza się w ustawieniach repozytorium. |
+| N6 | naprawione | Zmienione zostały 3 z 197 nazwisk i wyrazów obcych, przed poprawką 5. Kosztem ochrony nazw korekta pomija część błędów w wyrazach pisanych wielką literą w środku zdania: poprawia 206 z 328, wcześniej wszystkie. |
+| N11 | naprawione | Wszystkie paczki mają ustalone wersje i sumy. Dla CVE-2026-137940 w Pillow nie wydano jeszcze poprawki. |
 
 ## Błędy krytyczne
 
 ### K1. Spójnik „i” zamieniany na strzałkę
 
-[ocr_silnik.py:1318–1365](../../ocr_silnik.py#L1318), maskowanie w wierszach 2854–2855.
+[ocr_silnik.py:1318–1365](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L1318), maskowanie w wierszach 2854–2855.
 
 `detect_standalone_arrows` szuka pionowych strzałek o wysokości 16–85 px i szerokości 7–26 px. Litera „i” z szeryfem u dołu spełnia te warunki. Program zamalowuje ją przed OCR i dopisuje „↓”.
 
@@ -44,7 +61,7 @@ Przy 8–9 pt błąd dotyczył połowy wystąpień, ale tylko na idealnie ostrym
 
 ### K2. Jedna strona bez tekstu blokuje całą książkę
 
-[ocr_silnik.py:2981–2993](../../ocr_silnik.py#L2981) oraz [2858–2861](../../ocr_silnik.py#L2858).
+[ocr_silnik.py:2981–2993](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L2981) oraz [2858–2861](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L2858).
 
 Strona bez odczytu, która ma ponad 30 ciemnych pikseli, dostaje stan `unread`. Po przetworzeniu wszystkich stron program zgłasza błąd i nie zapisuje MD, HTML ani EPUB. Ponowienie daje ten sam rezultat, a opcji pominięcia strony nie ma.
 
@@ -58,11 +75,11 @@ Zatrzymanie jest celową decyzją z v19 (W03, próba J06). Chroni przed cichą u
 
 | ID | Miejsce | Problem | Kierunek naprawy |
 |---|---|---|---|
-| W1 | [ocr_text.py:64](../../ocr_text.py#L64), [ocr_silnik.py:731](../../ocr_silnik.py#L731) i [2635](../../ocr_silnik.py#L2635) | Wyrazy przeniesione zostają z dywizem lub są źle łączone. Szczegóły niżej. | Najpierw sprawdzać formę sklejoną. |
-| W2 | [ocr_silnik.py:1975](../../ocr_silnik.py#L1975) | Wykrywanie kolumn miesza kolejność. W spisie treści najpierw są tytuły, potem same numery stron (potwierdzone z modelem). Dwa wiersze rozcięte na ramki w tekście jednokolumnowym trafiają prawą połową na koniec strony. Prawdziwe dwie kolumny z przypisem są przeplatane. | Wymagać, aby obie kolumny miały po wiele wierszy i wspólny pusty pas. Uwzględniać szerokość ramek, a pas przypisów pomijać. |
-| W3 | [ocr_silnik.py:820](../../ocr_silnik.py#L820) | Akapit ze strony mającej przypisy nigdy nie łączy się z następną stroną. „organiza-” i „cji” pozostają rozdzielone. W książkach naukowych dotyczy to wielu stron. | Łączyć treść strony przed separatorem, a przypisy dołączać po niej. |
-| W4 | [ocr_silnik.py:724](../../ocr_silnik.py#L724) i [727](../../ocr_silnik.py#L727) | Reguły psują poprawny tekst: „(nie)pewność” → „(nie) pewność”, „mówił »tak« i” → „mówił»tak«i”. | Nie dodawać spacji po nawiasie wewnątrz wyrazu. Rozpoznawać układ »…«. |
-| W5 | [ocr_text.py:161](../../ocr_text.py#L161) | Przy `--fix-file` wszystko po pierwszym nagłówku „## Przypisy” staje się przypisami, razem z kolejnymi rozdziałami. | Kończyć sekcję na następnym nagłówku. |
+| W1 | [ocr_text.py:64](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_text.py#L64), [ocr_silnik.py:731](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L731) i [2635](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L2635) | Wyrazy przeniesione zostają z dywizem lub są źle łączone. Szczegóły niżej. | Najpierw sprawdzać formę sklejoną. |
+| W2 | [ocr_silnik.py:1975](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L1975) | Wykrywanie kolumn miesza kolejność. W spisie treści najpierw są tytuły, potem same numery stron (potwierdzone z modelem). Dwa wiersze rozcięte na ramki w tekście jednokolumnowym trafiają prawą połową na koniec strony. Prawdziwe dwie kolumny z przypisem są przeplatane. | Wymagać, aby obie kolumny miały po wiele wierszy i wspólny pusty pas. Uwzględniać szerokość ramek, a pas przypisów pomijać. |
+| W3 | [ocr_silnik.py:820](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L820) | Akapit ze strony mającej przypisy nigdy nie łączy się z następną stroną. „organiza-” i „cji” pozostają rozdzielone. W książkach naukowych dotyczy to wielu stron. | Łączyć treść strony przed separatorem, a przypisy dołączać po niej. |
+| W4 | [ocr_silnik.py:724](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L724) i [727](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L727) | Reguły psują poprawny tekst: „(nie)pewność” → „(nie) pewność”, „mówił »tak« i” → „mówił»tak«i”. | Nie dodawać spacji po nawiasie wewnątrz wyrazu. Rozpoznawać układ »…«. |
+| W5 | [ocr_text.py:161](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_text.py#L161) | Przy `--fix-file` wszystko po pierwszym nagłówku „## Przypisy” staje się przypisami, razem z kolejnymi rozdziałami. | Kończyć sekcję na następnym nagłówku. |
 
 ### W1 w liczbach
 
@@ -86,17 +103,17 @@ Prototyp reguły: jeśli forma sklejona jest w słowniku, sklej ją. Wyjątkiem 
 
 | ID | Miejsce | Problem |
 |---|---|---|
-| M1 | [ocr_silnik.py:2079](../../ocr_silnik.py#L2079) | Akapit wykrywany jest po odsunięciu o 26 px od najbardziej lewego wiersza całej strony. Przy pochyleniu 1° jeden akapit z 50 wierszy rozpada się na 13. Prostowanie działa tylko przy liniach siatki. |
-| M2 | [ocr_silnik.py:1988](../../ocr_silnik.py#L1988) i [1789](../../ocr_silnik.py#L1789) | Zaokrąglanie wysokości do przedziałów zamienia kolejność ramek w wierszu, nawet przy różnicy 0,2 px. W symulacji z różnicą do 3 px dotyczyło to 4,7% par. |
-| M3 | [ocr_silnik.py:1971](../../ocr_silnik.py#L1971) | Numer strony pod przypisami staje się osobnym przypisem „45” (potwierdzone z modelem) albo końcówką ostatniego. |
-| M4 | [ocr_text.py:6](../../ocr_text.py#L6) | Wzory `$…$` nie są chronione. `\frac` zmienia się w `\trać`, `\left` w `\loft`. |
-| M5 | [ocr_silnik.py:2661](../../ocr_silnik.py#L2661) | Wyraz z numerem przypisu, np. „przelożony1”, nie jest poprawiany, bo korekta działa przed wydzieleniem odsyłaczy. |
-| M6 | [ocr_export.py:96](../../ocr_export.py#L96) | Nagłówek z przypisem lub pogrubieniem pokazuje w spisie treści EPUB surowy kod `<a class="fn-ref"…` lub `**`. |
-| M7 | [ocr_start.py:106](../../ocr_start.py#L106), [ocr_menu.py:190](../../ocr_menu.py#L190) | W świeżym folderze korekta Markdownu wybiera bez pytania `README.md` programu. |
-| M8 | [ocr_text.py:222](../../ocr_text.py#L222) | Żywa pagina jest usuwana, gdy występuje na co najmniej połowie stron. Układ autor/tytuł na przemian lub nagłówek z numerem strony pozostaje w tekście. |
-| M9 | [ocr_silnik.py:147](../../ocr_silnik.py#L147) | Numer karty pochodzi z `nvidia-smi`, a CUDA domyślnie numeruje karty od najszybszej. Przy dwóch GPU można uruchomić inną kartę. Pomaga `CUDA_DEVICE_ORDER=PCI_BUS_ID`. Nie sprawdzono na sprzęcie. |
-| M10 | [ocr_storage.py:73](../../ocr_storage.py#L73) | Dla nazwy PDF o długości 71 znaków w `Documents\Ksiazki` ścieżka ilustracji VL ma 266 znaków, przy limicie Windows 259. To obliczenie, nie próba na Windows. Wystarczy skrócić sumy w nazwach. |
-| M11 | [regresja.yml](../../.github/workflows/regresja.yml) | CI nie uruchamia prawdziwego OCR ani Pythona 3.11. Pokrycie instrukcji wynosi 76%, w `ocr_silnik.py` 72%. Brakuje prób, w których detektory mają niczego nie znaleźć. |
+| M1 | [ocr_silnik.py:2079](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L2079) | Akapit wykrywany jest po odsunięciu o 26 px od najbardziej lewego wiersza całej strony. Przy pochyleniu 1° jeden akapit z 50 wierszy rozpada się na 13. Prostowanie działa tylko przy liniach siatki. |
+| M2 | [ocr_silnik.py:1988](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L1988) i [1789](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L1789) | Zaokrąglanie wysokości do przedziałów zamienia kolejność ramek w wierszu, nawet przy różnicy 0,2 px. W symulacji z różnicą do 3 px dotyczyło to 4,7% par. |
+| M3 | [ocr_silnik.py:1971](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L1971) | Numer strony pod przypisami staje się osobnym przypisem „45” (potwierdzone z modelem) albo końcówką ostatniego. |
+| M4 | [ocr_text.py:6](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_text.py#L6) | Wzory `$…$` nie są chronione. `\frac` zmienia się w `\trać`, `\left` w `\loft`. |
+| M5 | [ocr_silnik.py:2661](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L2661) | Wyraz z numerem przypisu, np. „przelożony1”, nie jest poprawiany, bo korekta działa przed wydzieleniem odsyłaczy. |
+| M6 | [ocr_export.py:96](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_export.py#L96) | Nagłówek z przypisem lub pogrubieniem pokazuje w spisie treści EPUB surowy kod `<a class="fn-ref"…` lub `**`. |
+| M7 | [ocr_start.py:106](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_start.py#L106), [ocr_menu.py:190](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_menu.py#L190) | W świeżym folderze korekta Markdownu wybiera bez pytania `README.md` programu. |
+| M8 | [ocr_text.py:222](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_text.py#L222) | Żywa pagina jest usuwana, gdy występuje na co najmniej połowie stron. Układ autor/tytuł na przemian lub nagłówek z numerem strony pozostaje w tekście. |
+| M9 | [ocr_silnik.py:147](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_silnik.py#L147) | Numer karty pochodzi z `nvidia-smi`, a CUDA domyślnie numeruje karty od najszybszej. Przy dwóch GPU można uruchomić inną kartę. Pomaga `CUDA_DEVICE_ORDER=PCI_BUS_ID`. Nie sprawdzono na sprzęcie. |
+| M10 | [ocr_storage.py:73](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/ocr_storage.py#L73) | Dla nazwy PDF o długości 71 znaków w `Documents\Ksiazki` ścieżka ilustracji VL ma 266 znaków, przy limicie Windows 259. To obliczenie, nie próba na Windows. Wystarczy skrócić sumy w nazwach. |
+| M11 | [regresja.yml](https://github.com/odyn1982/OCR-Skrypt/blob/66ca3878baf234d5fae4cf6dc495942e23f18309/.github/workflows/regresja.yml) | CI nie uruchamia prawdziwego OCR ani Pythona 3.11. Pokrycie instrukcji wynosi 76%, w `ocr_silnik.py` 72%. Brakuje prób, w których detektory mają niczego nie znaleźć. |
 | M12 | repozytorium | Publiczne repozytorium i ZIP nie zawierają licencji kodu ani informacji o licencji słownika pl_PL. |
 
 ## Błędy niskie i porządki

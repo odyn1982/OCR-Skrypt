@@ -80,6 +80,13 @@ class Dywizy(unittest.TestCase):
         self.assertEqual(gotowe(["| A |\n| --- |\n| " + "<br/>".join(lines) + " |"]),
                          "| A |\n| --- |\n| nowy proces i przełożony-podwładny |")
 
+    def test_dlugi_ciag_przerwanych_akapitow_nie_zbiera_sie_w_jednej_stronie(self):
+        """Doklejanie całych stron do pierwszej dawało czas rosnący z kwadratem liczby stron."""
+        pages = ["koniec zdania.\n\nAkapit środkowy.\n\nPraca wymaga"] * 5
+        merged = engine.unwrap_cross_page_paragraphs(pages)
+        self.assertEqual(len(merged), 5)
+        self.assertEqual("\n\n".join(merged).count("Praca wymaga koniec zdania."), 4)
+
     def test_miekki_dywiz_z_modelu(self):
         """Model może zwrócić dywiz przeniesienia jako znak U+00AD."""
         page = [{"rec_texts": ["Opis orga\u00ad", "nizacji pracy."],
