@@ -701,6 +701,33 @@ _OCR_DISAMBIG_EXACT = {
 _RE_TEPIEJ_CTX = re.compile(r"\b([Ww]\s+)tępiej(\s+pracując)", flags=0)
 
 
+_SEPARATE_WORDS = {
+    "jest", "są", "był", "była", "było", "były", "nie", "się", "już",
+    "też", "więc", "oraz", "lub", "albo", "ale", "lecz", "że", "iż",
+    "gdy", "jak", "jako", "przez", "przed", "przy", "nad", "pod", "dla",
+    "bez", "od", "do", "po", "za", "ze", "na", "we",
+}
+
+_BRACKET_PREFIXES = {
+    "nie", "współ", "bez", "przed", "przy", "prze", "pod", "nad", "ponad", "roz", "wy", "za", "do", "od", "po",
+    "na", "o", "u", "w", "z", "s", "re", "de", "pra", "anty", "auto", "pseudo", "samo", "neo", "post",
+}
+
+
+def _bracket_inside_word(match, valid=None) -> bool:
+    """Nawias nalezacy do wyrazu: (nie)pewnosc, zrobil(a)by. Po zwyklym nawiasie brakuje spacji."""
+    before, bracket, following = match.groups()
+    inner = bracket[1:-1]
+    if not inner.isalpha() or not following.isalpha():
+        return False
+    if before:
+        return len(inner) <= 3 and inner.islower()
+    if inner.lower() in _BRACKET_PREFIXES:
+        return True
+    rest = re.match(r"\w+", match.string[match.start(3):])[0]
+    return bool(valid and valid(inner + rest))
+
+
 def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, int]:
     """
     Przetwarzanie heurystyczne jednego fragmentu tekstu (poza znacznikami HTML/SVG):
@@ -715,44 +742,52 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     orig = text
     changes = 0
 
-    s = re.sub(r"[ \t]{2,}", " ", text)
+    # Wciecie pozycji listy zagniezdzonej jest skladnia Markdown.
+    indent = re.match(r"[ \t]{2,}(?=(?:[-*+]|\d{1,3}[.)])[ \t])", text)
+    indent = indent[0] if indent else ""
+    s = re.sub(r"[ \t]{2,}", " ", text[len(indent):])
     s = re.sub(r"[ \t]+\n", "\n", s)
 
     # Podwojny przecinek przed cytatem (,,tekst" / ,,tekst”) -> polski cudzyslow „tekst” (PRZED regulami przecinkow!)
     s = re.sub(r',,([^"”\n]{1,140}?)[”"]', r"„\1”", s)
 
-    s = re.sub(r"[ \t]+([,;:\!\?\)\]\»”])", r"\1", s)
+    s = re.sub(r"[ \t]+([,;:\!\?\)\]”])", r"\1", s)
     s = re.sub(r"[ \t]+\.(?!\.\.)", ".", s)
-    s = re.sub(r"([\(\[„«])[ \t]+", r"\1", s)
-    s = re.sub(r"([,;\)])([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż„])", r"\1 \2", s)
+    s = re.sub(r"([\(\[„])[ \t]+", r"\1", s)
+    # Cudzyslow drugiego stopnia wystepuje w dwoch ukladach: «tekst» oraz »tekst«.
+    s = re.sub(r"«[ \t]*([^«»\n]+?)[ \t]*»|(?<![^\s(„])»[ \t]*([^«»\n]+?)[ \t]*«(?!\w)",
+               lambda m: f"«{m[1]}»" if m[1] else f"»{m[2]}«", s)
+    s = re.sub(r"([,;])([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż„])", r"\1 \2", s)
+    s = re.sub(r"(\w*)(\([^()\n]*\)|\))([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż„])",
+               lambda m: m[0] if _bracket_inside_word(m, is_valid_word_fn) else f"{m[1]}{m[2]} {m[3]}", s)
 
     s = re.sub(r"(?<=[^\s|]) - (?=[^\s|])", " – ", s)
 
     def _fix_stray_hyphen(m: re.Match) -> str:
+        """Dywiz wydrukowany w srodku wiersza. Przeniesienia rozstrzygnieto wczesniej."""
         w1, w2 = m.group(1), m.group(2)
-        if w2.lower() in {
-            "jest", "są", "był", "była", "było", "były", "nie", "się", "już",
-            "też", "więc", "oraz", "lub", "albo", "ale", "lecz", "że", "iż",
-            "gdy", "jak", "jako", "przez", "przed", "przy", "nad", "pod", "dla",
-            "bez", "od", "do", "po", "za", "ze", "na", "we",
-        }:
+        joins = is_valid_word_fn is not None and is_valid_word_fn(w1 + w2)
+        if (w1.lower(), w2.lower()) == ("tak", "nie") or (is_valid_word_fn and is_valid_word_fn(m[0]) and joins):
+            return m[0]
+        if w2.lower() in _SEPARATE_WORDS and not joins:
+            # Bez slownika nie da sie odroznic "natomiast-nie" od konca wyrazu "zada-nie".
+            if is_valid_word_fn is None and w2.lower() in {"nie", "na", "we", "za", "ze", "że", "do", "po", "od"}:
+                return m[0]
             return f"{w1} {w2}"
-        if is_valid_word_fn is not None and w1[0].islower() and w2[0].islower():
-            joined = w1 + w2
-            if (is_valid_word_fn(joined) and not is_valid_word_fn(m[0])
-                    and not (is_valid_word_fn(w1) and is_valid_word_fn(w2))):
-                return joined
+        if joins and w1[0].islower() and not (is_valid_word_fn(w1) and is_valid_word_fn(w2)):
+            return w1 + w2
         return m.group(0)
 
     # Nie rozstrzygaj ponownie pojedynczego styku w wieloczłonowym wyrazie.
     s = re.sub(r"(?<![\w’'-])([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})(?![\w’'-])",
                _fix_stray_hyphen, s)
 
-    if "&quot;" in s:
-        s = s.replace("&quot;", '"')
-    s = re.sub(r'"([^"\n]{1,140}?)"', r"„\1”", s)
+    # Cyfra przed znakiem " oznacza cale, chyba ze wczesniej otwarto cudzyslow.
+    s = re.sub(r'(?<!\d)"([^"\n]{1,140}?)"', r"„\1”", s)
     s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"„”\n\(\)]{1,80}?)[”"]\)', r'(„\1”)', s)
-    s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)', "”", s)
+    s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)',
+               lambda m: '"' if s[m.start() - 1].isdigit()
+               and s.count("„", 0, m.start()) <= s.count("”", 0, m.start()) else "”", s)
 
     # Normalizacja naglowkow zrodel pod tabelami i rysunkami (np. Zródio:, Zrodio:, Żródlo: -> Źródło:)
     s = re.sub(r"(?m)^([ 	]*)[ŹŻZ]r[óo]d[łli1][o0]\s*:", r"\1Źródło:", s)
@@ -763,6 +798,7 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
         s = re.sub(rf"\b{re.escape(bad)}\b", good, s)
     s = _RE_TEPIEJ_CTX.sub(r"\1lepiej\2", s)
 
+    s = indent + s
     if s != orig:
         changes = 1
     return s, changes
@@ -788,50 +824,26 @@ def heuristic_cleanup_markdown(md_text: str, is_valid_word_fn=None):
 
 def unwrap_cross_page_paragraphs(pages: list[str], valid=None) -> list[str]:
     """
-    Laczy akapity sztucznie przerwane granica strony (odpowiednik Calibre 'Unwrap lines'):
-    jesli poprzednia strona konczy sie zwyklym tekstem bez znaku konca zdania (.!?:),
-    a nastepna strona zaczyna sie od malej litery (nie od naglowka, tabeli ani myslnika),
-    skleja oba fragmenty w jeden ciagly akapit (laczac tez wyrazy przeniesione myslnikiem).
+    Laczy akapity przerwane granica strony (odpowiednik Calibre 'Unwrap lines'), takze wyrazy
+    przeniesione dywizem. Noty zamykajace strone pozostaja za domknietym akapitem.
     """
-    if len(pages) < 2:
-        return pages
-
-    merged: list[str] = [pages[0].strip()]
-    for nxt_raw in pages[1:]:
-        nxt = nxt_raw.strip()
-        prev = merged[-1]
-        if not nxt or not prev:
-            merged.append(nxt)
+    merged: list[str] = []
+    for page in pages:
+        page = page.strip()
+        notes = ocr_text.TAIL.search(merged[-1]) if merged else None
+        cut = notes.start() if notes else None
+        joined = ocr_text.continue_paragraph(merged[-1][:cut], page, valid) if merged else None
+        if joined is None:
+            merged.append(page)
             continue
-            continue
-
-        prev_blocks = [b for b in re.split(r"\n\s*\n", prev) if b.strip()]
-        nxt_blocks = [b for b in re.split(r"\n\s*\n", nxt) if b.strip()]
-        if not prev_blocks or not nxt_blocks:
-            merged.append(nxt)
-            continue
-
-        last_b = prev_blocks[-1].strip()
-        first_b = nxt_blocks[0].strip()
-
-        prev_is_plain = (
-            not last_b.startswith(("#", "|", "<", "**Tabela", "**Rys."))
-            and not last_b.endswith((">", ".", "!", "?", ":", ";"))
-            and "footnote-sep" not in prev
-        )
-        nxt_is_cont = (
-            not first_b.startswith(("#", "|", "<", "–", "—", "-", "•", "**Tabela", "**Rys."))
-            and bool(re.match(r"^[a-ząćęłńóśźż]", first_b))
-        )
-
-        if prev_is_plain and nxt_is_cont:
-            joined_para = ocr_text.join_word(last_b, first_b, valid)
-            prev_blocks[-1] = joined_para
-            combined = prev_blocks + nxt_blocks[1:]
-            merged[-1] = "\n\n".join(combined)
+        body, rest = joined
+        tail = notes[0].strip() if notes else ""
+        next_notes = ocr_text.TAIL.match(rest)
+        if not tail or not rest or next_notes:
+            merged[-1] = "\n\n".join(part for part in (body, tail, rest) if part)
         else:
-            merged.append(nxt)
-
+            merged[-1] = body + "\n\n" + tail
+            merged.append(rest)
     return merged
 
 
@@ -1832,7 +1844,7 @@ def restore_visual_opening_quotes(
     return [(sorted_items[i][0], sorted_items[i][1], texts[i]) for i in range(len(sorted_items))]
 
 
-def format_cell_lines(items, valid=None):
+def format_cell_lines(items):
     """Laczy rozpoznane fragmenty wewnatrz jednej komorki tabeli w czytelne wiersze."""
     if not items:
         return []
@@ -1854,8 +1866,9 @@ def format_cell_lines(items, valid=None):
     # Polacz wyrazy dzielone myslnikiem miedzy wierszami w tej samej komorce
     merged: list[str] = []
     for ln in raw_lines:
-        if merged and merged[-1].endswith("-") and len(merged[-1]) >= 2 and merged[-1][-2].isalpha() and ln and ln[0].islower():
-            merged[-1] = ocr_text.join_word(merged[-1], ln, valid)
+        joined = ocr_text.join_word(merged[-1], ln) if merged else ln
+        if merged and joined != merged[-1] + " " + ln:
+            merged[-1] = joined
         else:
             merged.append(ln)
     return merged
@@ -2239,6 +2252,15 @@ _PL_DICT_URLS = {
 }
 
 
+# Częste słowa funkcyjne innych języków, które nie są polskimi wyrazami.
+_FOREIGN_WORDS = set((
+    "the of and for with from der die das und von zur zum dem für les le des du aux une dans della dei del").split())
+
+
+def strip_diacritics(word: str) -> str:
+    return word.translate(str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ"))
+
+
 def apply_case_pattern(orig: str, repl_lower: str) -> str:
     if orig.isupper() and len(orig) > 1:
         return repl_lower.upper()
@@ -2487,8 +2509,9 @@ class PolishOCRCorrector:
     - Uzywa wazonego przeszukiwania bledow OCR (l->ł, polskie diakrytyki, l->t/i/f, rn/in/ni->m, n->m).
     """
 
-    def __init__(self, lookup_fn, source_name: str = "pl_PL"):
+    def __init__(self, lookup_fn, source_name: str = "pl_PL", name_lookup_fn=None):
         self._raw_lookup = lookup_fn
+        self._name_lookup = name_lookup_fn or (lambda w: lookup_fn(w) and not lookup_fn(w.lower()))
         self.source_name = source_name
         self._lookup_cache: dict[str, bool] = {}
         self.frozen = False
@@ -2705,21 +2728,50 @@ class PolishOCRCorrector:
                 options.add("-".join(candidate))
         return options.pop() if len(options) == 1 else value
 
+    @staticmethod
+    def _foreign_context(match) -> bool:
+        """Wyraz w obcojęzycznym tytule: do trzech wyrazów dalej stoi obcy spójnik, przyimek lub rodzajnik."""
+        text = match.string
+        before = re.split(r"[.;:!?\n]", text[max(0, match.start() - 80):match.start()])[-1]
+        after = re.split(r"[.;:!?\n]", text[match.end():match.end() + 80])[0]
+        near = re.findall(r"[^\W\d_]+", before)[-3:] + [match[0]] + re.findall(r"[^\W\d_]+", after)[:3]
+        return any(word.lower() in _FOREIGN_WORDS for word in near)
+
+    def _looks_like_name(self, match, fixed: str) -> bool:
+        """
+        Wielka litera w środku zdania oznacza nazwę. Nie zamieniaj jej na zwykły rzeczownik (Ranke → Rankę),
+        chyba że długi wyraz różni się wyłącznie polskimi znakami.
+        """
+        word = match[0]
+        if not word[0].isupper() or word.isupper() or not re.search(r"[\w,]\s+\Z", match.string[:match.start()]):
+            return False
+        if self._name_lookup(fixed):
+            return False
+        return len(word) < 7 or strip_diacritics(word) != strip_diacritics(fixed)
+
     def correct_markdown(self, md_text: str) -> tuple[str, int]:
+        md_text = ocr_text.resolve_breaks(md_text, self.is_valid_any_case)
         if not self.frozen:
             self.observe_text(md_text)
             self._word_cache.clear()
         before = self.fixes_count
-        word_re = re.compile(r"(?<![\w/])([A-Za-z\u00C0-\u024F]+(?:[-’'][A-Za-z\u00C0-\u024F]+)*)(?!\w)")
+        word_re = re.compile(r"(?<![\w/])([A-Za-z\u00C0-\u024F]+(?:[-’'][A-Za-z\u00C0-\u024F]+)*)(?=(\d{0,3})(?!\w))")
         def replace(m):
             value = m[0]
+            # Do pięcioliterowego lub dłuższego wyrazu może przylegać numer przypisu. Krótsze to symbole.
+            if (m[2] and len(value) < 5) or self._foreign_context(m):
+                return value
             if "'" in value or "’" in value:
                 return value
             if "-" in value:
                 fixed = self._correct_hyphenated(value)
                 self.fixes_count += int(fixed != value)
                 return fixed
-            return self.correct_word(value)
+            fixed = self.correct_word(value)
+            if fixed != value and self._looks_like_name(m, fixed):
+                self.fixes_count -= 1
+                return value
+            return fixed
         result = ocr_text.transform(md_text, lambda part: word_re.sub(replace, part))
         return result, self.fixes_count - before
 
@@ -2781,9 +2833,13 @@ def load_polish_corrector(base_dir: Path) -> PolishOCRCorrector | None:
             return bool(hun_lookup(w))
         return False
 
+    def name_lookup(w: str) -> bool:
+        """Hasło istnieje tylko wielką literą. SJP zapisuje je tak wprost, Hunspell odrzuca małą."""
+        return w in word_set or (hun_lookup is not None and hun_lookup(w) and not hun_lookup(w.lower()))
+
     src_label = " + ".join(sources)
     print(f"[SŁOWNIK PL] Aktywne słowniki: {src_label}")
-    return PolishOCRCorrector(combined_lookup, source_name=src_label)
+    return PolishOCRCorrector(combined_lookup, src_label, name_lookup)
 
 
 # ==============================================================================
@@ -2947,16 +3003,18 @@ def vl_page(model, image, cache, out_dir):
 
 
 def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True):
+    valid = corrector.is_valid_any_case if corrector else None
+    pages = [ocr_text.resolve_breaks(page, valid) for page in pages]
     if heuristics and merge:
         pages = ocr_text.remove_running_heads(pages)
-    if corrector:
-        corrector.prepare_corpus(pages)
-    valid = corrector.is_valid_any_case if corrector else None
+    # Odsyłacze trzeba powiązać, zanim akapit przejdzie na stronę z innymi notami.
+    pages, links = ocr_text.link_notes(pages, mode)
     if heuristics and merge:
         pages = unwrap_cross_page_paragraphs(pages, valid)
     if corrector:
+        corrector.prepare_corpus(pages)
         pages = [corrector.correct_markdown(p)[0] for p in pages]
-    text, links = process_document_footnotes(pages, mode)
+    text = ocr_text.join_pages(pages)
     if heuristics:
         text, _ = heuristic_cleanup_markdown(text, valid)
     with publication(target) as staged:

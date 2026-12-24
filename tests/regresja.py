@@ -78,7 +78,7 @@ def text_tests(m):
                                     (240, 400, "D")], 1000).split(), list("ABCD"))
     check("S06", "Pusta strona pomiędzy dwoma urywkami", m.unwrap_cross_page_paragraphs(
         ["opis", "", "dalszy"]), ["opis", "", "dalszy"])
-    check("S07", "Dywiz w komórce", m.format_cell_lines([(10, 5, "biało-"), (50, 5, "czerwony")]),
+    check("S07", "Dywiz w komórce", [m.ocr_text.resolve_breaks(s) for s in m.format_cell_lines([(10, 5, "biało-"), (50, 5, "czerwony")])],
           ["biało-czerwony"])
     check("H07", "Zachowanie listy Markdown przy korekcie tekstu",
           m.heuristic_cleanup_markdown("- element")[0], "- element")
