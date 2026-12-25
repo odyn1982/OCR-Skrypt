@@ -20,18 +20,20 @@ FAMILY |= {style: next((p for p in (WINDOWS / win, LINUX / f"LiberationSans-{lin
            for style, win, lin in (("p", "arial.ttf", "Regular"), ("pb", "arialbd.ttf", "Bold"))}
 
 
-def druk(*rows, odczyt=None, size=30, blur=.7, gray=70):
-    """Wiersze z odcinków (krój, tekst). Zwraca obraz, wiersze OCR i wynik modelu z położeniem wyrazów."""
+def druk(*rows, odczyt=None, size=30, blur=.7, gray=70, dx=0):
+    """Wiersze z odcinków (krój, tekst), przesunięte o dx piksela. Zwraca obraz, wiersze OCR i wynik modelu z położeniem wyrazów."""
     im = Image.new("L", (1136, 120 + 40 * len(rows)), 254)
     draw, items, result = ImageDraw.Draw(im), [], dict(rec_texts=[], rec_polys=[], text_word=[], text_word_boxes=[])
     for index, row in enumerate(rows):
-        x, y = 100, 60 + 40 * index
+        x, y = 100 + dx, 60 + 40 * index
+        # Wyrazy stoją na linii pisma, a odsyłacz o 1/3 stopnia wyżej, tak samo w każdym kroju.
+        base = y + round(size * .891)
         pieces, boxes = [], []
         for style, text in row:
             font = ImageFont.truetype(str(FAMILY[style]), round(size * .62) if style == "s" else size)
             for word in __import__("re").findall(r"\s+|\S+", text):
                 width = draw.textlength(word, font=font)
-                draw.text((x, y - (1 if style == "s" else 0)), word, gray, font=font)
+                draw.text((x, base - (round(size * .32) if style == "s" else 0)), word, gray, font=font, anchor="ls")
                 pieces.append(odczyt(word) if odczyt else word)
                 boxes.append([x, y, x + width, y + 34])
                 x += width
@@ -94,6 +96,42 @@ class Kroj(unittest.TestCase):
         ]:
             with self.subTest(expected):
                 self.assertEqual(czytaj(*self.TLO, rows)[-1], expected)
+
+    def test_polozenie_na_siatce_skanu(self):
+        """Ten sam druk trafia na piksele skanera różnie: cudzysłów styka się z literą, a cienka cyfra pęka."""
+        for dx in (0, .25, .5, .75):
+            for blur in (.55, .8):
+                with self.subTest(dx=dx, blur=blur):
+                    text = "wydanie z „Imprimatur” kardynała"
+                    self.assertEqual(self.cudzyslowy([("n", text)], odczyt=lambda w: w.replace("„", ""), dx=dx, blur=blur)[-1], text)
+                    row = [("n", "Biskup Zola"), ("s", "2"), ("n", ", przyszły biskup")]
+                    self.assertEqual(czytaj(*self.TLO, row, dx=dx, blur=blur)[-1], f"Biskup Zola{SUP}2{SUP_END}, przyszły biskup")
+
+    def test_przerwana_cienka_cyfra(self):
+        """Najcieńsze miejsce małej dwójki ginie w skanie i zostają dwa kawałki, jeden nad drugim."""
+        im, items, results = druk(*self.TLO, [("n", "Biskup Zola"), ("s", "2"), ("n", ", przyszły biskup")])
+        x0, y0, x1, _ = map(round, results[0]["text_word_boxes"][-1][3])
+        rows = np.flatnonzero((im[y0:y0 + 24, x0:x1, 0] < 200).any(1)) + y0
+        for thin in rows[len(rows) * 2 // 3:][:2]:
+            im[thin, x0:x1] = np.maximum(im[thin, x0:x1], 200)
+        self.assertEqual(kroj.style(im, items, results)[0][-1][2], f"Biskup Zola{SUP}2{SUP_END}, przyszły biskup")
+
+    def test_cudzyslow_zlany_z_litera(self):
+        """Drugi przecinek łączy się z następną literą jasną smugą rozmytego druku."""
+        text = "wydanie z „Imprimatur” kardynała"
+        im, items, results = druk(*self.TLO, [("n", text)], odczyt=lambda w: w.replace("„", '"'))
+        x, y = map(round, results[0]["text_word_boxes"][-1][4][:2])
+        im[y + 24:y + 27, x + 7:x + 18] = np.minimum(im[y + 24:y + 27, x + 7:x + 18], 200)
+        self.assertEqual(kroj.opening_quotes(im, [(y0, x0, y1, x1, t) for y0, x0, t, x1, y1 in items], results)[-1][4], text)
+
+    def test_grubosc_zalezy_od_liter(self):
+        """„s”, „y”, „c” mają cieńszą kreskę niż „l”, „h”, „B”, ale pogrubienie widać w obu."""
+        for size, dx in ((26, 0), (30, .5), (38, .25)):
+            for word in ("zwycięży wszystko", "Bibliach hodował"):
+                for style, expected in (("n", word), ("b", f"{BOLD}{word}{BOLD_END}")):
+                    with self.subTest(word, style=style, size=size):
+                        rows = [("n", "Jan mówi, że "), (style, word), ("n", " w tym roku")]
+                        self.assertEqual(czytaj(*self.TLO, rows, size=size, dx=dx)[-1], f"Jan mówi, że {expected} w tym roku")
 
     def test_odsylacz_zle_odczytany(self):
         """Model bierze małą cyfrę za cudzysłów lub ją gubi. Miejsce odsyłacza mimo to jest widoczne."""
@@ -298,7 +336,7 @@ class Kroj(unittest.TestCase):
                     glue(results[0], lost)
                     items[-1] = (*items[-1][:2], read, *items[-1][3:])
                     text = kroj.style(im, items, results)[0][-1][2]
-                    self.assertIn(kroj.GAP, text)
+                    self.assertRegex(text, f"[{kroj.GAP}{kroj.WEAK}]")
                     self.assertEqual(kroj.resolve_gaps(kroj.resolve_tails(text), lambda word, known=row.split(): word in known), row)
 
     def test_rozstrzelony_tytul(self):
@@ -475,7 +513,7 @@ class Kroj(unittest.TestCase):
                     # Cudzysłowu, którego model nie widział, nie ma w pomiarze, ale jest już w tekście wiersza.
                     seen = [[piece.replace("(" + lost, "(") if lost else piece for piece in line] for line in results[0]["text_word"]]
                     lines = kroj.style(im, [first, *items[1:]], [results[0] | {"text_word": seen}])[0]
-                    self.assertEqual(lines[0][2], expected)
+                    self.assertEqual(kroj.resolve_gaps(lines[0][2]), expected)
 
     def test_rzymska_liczba_nie_jest_pogrubiona(self):
         """Litera „I” to sama gruba kreska, więc jej grubość nic nie mówi."""
@@ -493,6 +531,12 @@ class Kroj(unittest.TestCase):
         self.assertNotIn(BOLD, kroj.style(*note, book)[0][0][2])
         self.assertTrue(kroj.style(*loud, book)[0][0][2].startswith(f"{BOLD}Uwaga.{BOLD_END} Nota"))
         self.assertEqual(len(book), 1)
+        # Drobne pismo ma kreskę względnie grubszą, więc cała nota bywa o kilkanaście procent grubsza od strony.
+        lines = kroj.measure(*note)
+        own = sorted(word["weight"] / kroj._sizes(lines)[0] for word in lines[0]["words"] if word["letters"] >= 3)
+        for ratio, bold in ((1.195, False), (1.35, True)):
+            with self.subTest(ratio):
+                self.assertEqual(BOLD in kroj.style(*note, [own[len(own) // 2] / ratio])[0][0][2], bold)
 
     def test_wielkosc_wiersza_z_cyframi(self):
         im, items, results = druk(*self.TLO, [("n", "Gliwice 2, tel. 0-32 2382511")])
@@ -504,8 +548,8 @@ class Kroj(unittest.TestCase):
         im, items, results = druk(*self.TLO, [("i", "zawarła mistyczne małżeństwo”")])
         box = results[0]["text_word_boxes"][-1][-1]
         canvas = Image.fromarray(im)
-        ImageDraw.Draw(canvas).text((box[2] + 1, box[1] - 6), "9", (70, 70, 70),
-                                    font=ImageFont.truetype(str(FAMILY["i"]), 18))
+        ImageDraw.Draw(canvas).text((box[2] + 1, box[1] + 15), "9", (70, 70, 70),
+                                    font=ImageFont.truetype(str(FAMILY["i"]), 18), anchor="ls")
         items[-1] = (*items[-1][:3], items[-1][3] + 14, items[-1][4])
         self.assertIn(SUP, kroj.style(np.asarray(canvas), items, results)[0][-1][2])
 

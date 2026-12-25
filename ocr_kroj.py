@@ -108,6 +108,17 @@ def thickness(ink):
     return 2 * float(ink.sum()) / max(float(edges), 1.0)
 
 
+# Litery tego samego pisma różnią się grubością kreski. Mediana z ośmiu krojów szeryfowych względem średniej.
+STROKE = {char: value for value, chars in ((.86, "sśyćźv"), (.91, "cżóex37ęS"), (.95, "aąozwijgń5CNŃ"),
+                                           (1.06, "bdhklłmnpqruFKTM4"), (1.11, "ELŁRIJ1"), (1.17, "BDHP")) for char in chars}
+
+
+def stroke(text):
+    """Spodziewana grubość kreski wyrazu względem typowego druku tego samego kroju."""
+    values = [STROKE.get(char, 1.0) for char in text if char.isalnum()]
+    return sum(values) / len(values) if values else 1.0
+
+
 def _band(ink):
     """Górna i dolna granica małych liter w wycinku wiersza."""
     import numpy as np
@@ -120,22 +131,42 @@ def _band(ink):
     return (int(run[0]), int(run[-1]) + 1) if len(run) >= 5 else None
 
 
+# Progi, przy których szuka się osobnych znaków. Niski łączy kawałki cienkiej kreski, a wysoki
+# rozdziela znaki, które stykają się rozmytymi brzegami.
+LEVELS = .3, .2, .4, .5, .6, .7
+
+
+def _blobs(ink, level):
+    """Spójne plamy farby (x, y, szerokość, wysokość, pole) ciemniejsze od level."""
+    import cv2
+    import numpy as np
+    return cv2.connectedComponentsWithStats((ink > level).astype(np.uint8), connectivity=8)[2][1:].tolist()
+
+
 def raised_digits(ink):
     """
     Odsyłacze: (x0, x1, liczba znaków) małych cyfr stojących wyraźnie nad linią pisma.
     Cudzysłów jest niższy, urwany brzuszek wielkiej litery zaczyna się niżej, a pod połówką „?”, „!”
     lub przerwanej cyfry coś jeszcze stoi.
     """
-    import cv2
-    import numpy as np
     band = _band(ink)
     if band is None:
         return []
+    found = []
+    for level in LEVELS:
+        for group in _raised_groups(ink, band, level):
+            same = [other for other in found if group[0] < other[1] and other[0] < group[1]]
+            # Druga cyfra numeru bywa widoczna dopiero przy innym progu.
+            if all(group[1] - group[0] > other[1] - other[0] + .25 * (band[1] - band[0]) for other in same):
+                found = [other for other in found if other not in same] + [group]
+    return sorted(found)
+
+
+def _raised_groups(ink, band, level):
     top, base = band
     size = base - top
-    _, _, stats, _ = cv2.connectedComponentsWithStats((ink > .3).astype(np.uint8), connectivity=8)
     found = []
-    for x, y, w, h, _ in stats[1:].tolist():
+    for x, y, w, h, _ in _blobs(ink, level):
         below = ink[y + h + 1:base + 2, x:x + w]
         if (below.size and below.max(1).sum() < 1.2 and top - .35 * size <= y + h <= base - .28 * size
                 and y <= top - .45 * size and .5 * size <= h <= 1.25 * size and .12 * size <= w <= .9 * size):
@@ -152,26 +183,26 @@ def raised_digits(ink):
         # Kreski cudzysłowu przed cyfrą są od niej wyraźnie niższe.
         while parts[0][3] < .75 * tall:
             parts.pop(0)
-        if min(y for _, _, y, _ in parts) <= top - .58 * size and tall >= .7 * size:
+        if min(y for _, _, y, _ in parts) <= top - .52 * size and tall >= .7 * size:
             groups.append((parts[0][0], max(b for _, b, _, _ in parts), len(parts)))
     return groups
 
 
 def beside_digits(ink, start, end):
     """Co stoi w druku przy odsyłaczu: czy przed nim cudzysłów i jaki znak za nim (kropka, przecinek albo nic)."""
-    import cv2
-    import numpy as np
     top, base = _band(ink)
-    size, quotes, sign = base - top, 0, ""
-    _, _, stats, _ = cv2.connectedComponentsWithStats((ink > .3).astype(np.uint8), connectivity=8)
-    for x, y, w, h, area in stats[1:].tolist():
-        if area < 4 or w > .45 * size or h > .7 * size:
-            continue
-        if start - .95 * size <= x and x + w <= start + 1 and y + h <= base - .4 * size and h >= .2 * size:
-            quotes += 1
-        elif end - .15 * size <= x <= end + .6 * size and y >= base - .4 * size and y + h >= base - .15 * size:
-            sign = "," if y + h > base + .15 * size else "."
-    return quotes > 1, sign
+    size, quoted, sign = base - top, False, ""
+    for level in LEVELS:
+        quotes = 0
+        for x, y, w, h, area in _blobs(ink, level):
+            if area < 4 or w > .45 * size or h > .7 * size:
+                continue
+            if start - .95 * size <= x and x + w <= start + 1 and y + h <= base - .4 * size and h >= .2 * size:
+                quotes += 1
+            elif not sign and end - .15 * size <= x <= end + .6 * size and y >= base - .4 * size and y + h >= base - .15 * size:
+                sign = "," if y + h > base + .15 * size else "."
+        quoted = quoted or quotes > 1
+    return quoted, sign
 
 
 def char_positions(pieces, boxes, offset):
@@ -206,17 +237,33 @@ def low_quotes(ink, band, least=.25):
     Zakresy (x0, x1, liczba znaków, czy stoi przy poprzednim wyrazie, czy przed nim jest przecinek)
     cudzysłowów otwierających: dwa przecinki obok siebie na linii pisma, tuż przed literą.
     """
+    found = _low_groups(ink, band, least, .2)
+    for level in LEVELS:
+        # Drugi przecinek cudzysłowu dotyka często następnej litery i oddziela się dopiero przy wyższym progu.
+        for group in _low_groups(ink, band, least, level) if .2 < level < .6 else ():
+            same = [other for other in found if group[0] < other[1] and other[0] < group[1]]
+            # Kawałki łączące się z literą po lewej to jej ogonek, np. od „y”.
+            tail = any(x < group[0] - .2 * (band[1] - band[0]) and x + w > group[0] and y + h > band[1]
+                       for x, y, w, h, _ in _blobs(ink, .2))
+            if group[2] == 2 and not tail and all(other[2] == 1 for other in same):
+                found = [other for other in found if other not in same] + [group]
+    return sorted(found)
+
+
+def _low_groups(ink, band, least, level):
     import cv2
     import numpy as np
     top, base = band
     size = base - top
     # Domknięcie w pionie skleja blady przecinek, który rozpadł się na kawałki stojące jeden pod drugim.
-    solid = cv2.morphologyEx((ink > .2).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8))
+    # Przy wysokim progu blada litera pęka na kawałki, więc nad przecinkiem nie może być nawet jej śladu.
+    clean = .45 if level <= .2 else .3
+    solid = cv2.morphologyEx((ink > level).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8))
     _, _, stats, _ = cv2.connectedComponentsWithStats(solid, connectivity=8)
     parts = []
     for x, y, w, h, _ in sorted(stats[1:].tolist()):
         above = ink[max(0, y - int(.6 * size)):max(0, y - 1), x:x + w]
-        if not base - .5 * size <= y < y + h <= base + .75 * size or w > size or h < 2 or above.max(initial=0) >= .45:
+        if not base - .5 * size <= y < y + h <= base + .75 * size or w > size or h < 2 or above.max(initial=0) >= clean:
             continue
         # Pochylone przecinki stoją obok siebie, choć zachodzą na siebie w poziomie.
         beside = parts and x > parts[-1][0] + .15 * size and min(y + h, parts[-1][3]) - max(y, parts[-1][2]) > .5 * h
@@ -248,7 +295,7 @@ def low_quotes(ink, band, least=.25):
             continue
         if len(group) == 2 and .33 * size <= end - start <= 1.15 * size or len(group) == 1 and before >= .3 * size:
             comma = any(start - 2 * size < part[1] <= start and part not in group for part in parts)
-            found.append((start, end, len(group), before < .3 * size and before < right[0] - end, comma))
+            found.append((start, end, len(group), before < .35 * size and before < right[0] - end, comma))
     return found
 
 
@@ -364,7 +411,10 @@ def missing_spaces(columns, source, centers, size):
         # Wiersz sklejony prawie w całości. Każda szersza przerwa jest podejrzana, a rozstrzyga słownik.
         least = min(least, max(.2 * size, 1.5 * between))
     clear = least
-    if count < len(widths) and widths[count] >= max(.25 * size, .5 * usual, 1.3 * between):
+    # „dlaczegoSekret”: tu odstępu brakuje na pewno, więc inny odstęp wiersza może być węższy, np. za kursywą.
+    missing = count and any(a.islower() and b.isupper() for a, b in zip(source, source[1:]))
+    narrow = max(.2 * size, .3 * usual) if missing else max(.25 * size, .5 * usual)
+    if count < len(widths) and widths[count] >= max(narrow, 1.3 * between):
         # Przerw podobnych do odstępu jest więcej niż odstępów. Najwęższy odczytany odstęp też musi się
         # zmieścić, inaczej zgubiony zajmie jego miejsce.
         least = min(least, widths[count])
@@ -640,8 +690,9 @@ def _measure_line(ink_page, item, pieces, boxes):
     for (a, b), (left_x, right_x) in zip(spans, word_spans((ink > .25).any(0), spans, limits)):
         crop = ink[:, max(0, left_x - 1):right_x + 1]
         letters = sum(c.isalpha() for c in source[a:b])
-        # Litery bez pionowych kresek nic nie mówią o pochyleniu.
+        # Litery bez pionowych kresek niewiele mówią o pochyleniu, a wyraz z samych ukośnych nie mówi nic.
         stems = sum(c.isalpha() and c.lower() not in "avwxyzżźoceęćsśó" for c in source[a:b])
+        blind = not stems and any(c in "vwxyzżźVWXYZŻŹ" for c in source[a:b])
         usable = crop.shape[1] >= 6 and crop.max() > .4
         # Ogonek sięga niżej niż ramka wiersza, więc mierzy się go na całej stronie.
         low = []
@@ -651,13 +702,14 @@ def _measure_line(ink_page, item, pieces, boxes):
             base = max(band[1], min(own[1], band[1] + round(.2 * size))) if own else band[1]
             low = tails(ink_page, source[a:b], (left + left_x, left + right_x), top + base, size, peak)
         words.append(dict(text=source[a:b], x=(left + left_x, left + right_x), letters=letters, stems=stems, tails=low,
-                          slant=slant(crop) if usable else 0.0, weight=thickness(crop) if usable else 0.0,
+                          slant=slant(crop) if usable and not blind else 0.0, weight=thickness(crop) / stroke(source[a:b]) if usable else 0.0,
                           centers=[left + c for c in centers[a:b]], glued=" " if a in apart else GAP if a in sure else WEAK if a in weak else ""))
     return dict(words=words, sup=[(left + a, left + b, n, *beside_digits(ink, a, b)) for a, b, n in raised_digits(ink)], band=band, peak=peak)
 
 
-# Kreska pogrubiona jest grubsza od zwykłej o ok. 40%.
-HEAVY = 1.22
+# Po uwzględnieniu liter (stroke) zwykły druk kończy się na ok. 1,1 typowej grubości, a pogrubiony
+# zaczyna od ok. 1,2, w drobnym druku i w cienkim kroju nieco niżej.
+HEAVY = 1.16
 # Koszt zmiany kroju między wyrazami. Pojedynczy niepewny wyraz bierze krój od sąsiadów. Taniej jest zmienić
 # krój tam, gdzie zmienia się zwykle w druku: na początku akapitu i przy cudzysłowie.
 SWITCH, AT_BREAK = .5, .2
@@ -728,7 +780,7 @@ def _solid(lines, ratios):
         ratio_of_line = [next(rest) for _ in line["words"]]
         values = [(ratio, word["letters"]) for word, ratio in zip(line["words"], ratio_of_line) if word["letters"] > 2]
         count = sum(n for _, n in values)
-        solid = count >= 10 and sum(v * n for v, n in values) / count >= 1.18 and min(v for v, _ in values) >= 1.1
+        solid = count >= 10 and sum(v * n for v, n in values) / count >= 1.18 and min(v for v, _ in values) >= 1.06
         # Wyraz wyraźnie cieńszy od reszty takiego wiersza nie należy do pogrubienia.
         yield from [solid and ratio >= .9 * sum(v * n for v, n in values) / count for ratio in ratio_of_line]
 
@@ -763,7 +815,9 @@ def evidence(lines, book):
     # Wzorcem jest typowy wyraz strony. Kilka wyrazów strony tytułowej może być pogrubionych w całości.
     usual = normal[len(normal) // 2] if normal else USUAL
     if len(normal) < 40:
-        usual = min(usual, sorted(book)[len(book) // 2] if book else USUAL)
+        known = sorted(book)[len(book) // 2] if book else min(usual, USUAL)
+        # Drobne pismo not ma kreskę względnie nieco grubszą. Dopiero większa różnica to pogrubiona całość.
+        usual = usual if book and known < usual <= 1.2 * known else known
     peaks = sorted(line["peak"] for line in lines for word in line["words"])
     peak = peaks[len(peaks) // 2] if peaks else 0.0
     usual = min(usual, _plain(lines, peak) or usual)
@@ -814,10 +868,10 @@ def _superscripts(line, tokens):
     """
     for start, end, count, quote, sign in line["sup"]:
         def distance(k):
-            """Odległość wyrazu od znaku. Cyfra odczytana w tym miejscu przeważa o pół litery."""
+            """Odległość wyrazu od znaku. Cyfra odczytana w tym miejscu przeważa o całą literę."""
             word = line["words"][k]
             read = any(c.isdigit() and start - 11 <= x <= end + 11 for c, x in zip(word["text"], word["centers"]))
-            return max(word["x"][0] - start, start - word["x"][1]) - 8 * read
+            return max(word["x"][0] - start, start - word["x"][1]) - 16 * read
         index = min(range(len(tokens)), key=distance)
         source, centers, token = line["words"][index]["text"], line["words"][index]["centers"], tokens[index]
         # Do wyrazu mógł już dojść cudzysłów otwierający, którego model nie widział.

@@ -53,7 +53,7 @@ Pozycja **Usuń tekst** na ekranie podsumowania (w wierszu poleceń `--remove-te
 
 ### Testy
 
-Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 272 testy automatycznych. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
+Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 276 testów automatycznych. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
 
 Testy na Windows, także z prawdziwym modelem, wykonuje GitHub Actions. Wydanie powstaje dopiero po ich zaliczeniu.
 
@@ -62,5 +62,7 @@ Usuwanie tekstu sprawdzono na skanie prawdziwej książki (74 strony, tryb CPU) 
 Wszystkie strony tej książki porównano ze skanem. Nagłówki, środkowanie, pogrubienie i kursywa zgadzają się z drukiem, a wszystkie 24 przypisy są powiązane z odsyłaczami. W miejscach wyblakłych zostały pojedyncze literówki.
 
 Te same reguły sprawdzono na czterech przygotowanych skanach o innym układzie: podręczniku z tabelą i listą, tym samym podręczniku z nierównym prawym brzegiem, artykule w dwóch szpaltach oraz powieści z dialogami i wierszem. Próba wykazała błędy, które poprawiono w tym wydaniu. Kursywa w kroju, który jest słabo pochylony, bywa pominięta. Książka o jeszcze innym układzie może ujawnić następne braki.
+
+Pomiar druku sprawdzono też na tekście złożonym krojem Times New Roman i siedmioma innymi krojami szeryfowymi. W krojach podobnych do Timesa zawodzą już tylko pojedyncze próby przy niekorzystnym położeniu liter na siatce skanu. W krojach o innym rysunku, np. Century Schoolbook lub FreeSerif, cudzysłów otwierający i kursywa krótkiego wyrazu bywają pominięte. Pojedynczy pogrubiony wyraz wersalikami w środku drobnego wiersza też może nie zostać oznaczony.
 
 Nie sprawdzono trybów Turbo i VL na karcie graficznej.
