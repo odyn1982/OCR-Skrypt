@@ -1,9 +1,12 @@
 """Układ strony: wiersze, szpalty, akapity, komórki tabel i cudzysłowy odczytane ze skanu."""
+from collections import namedtuple
 import html
 import re
 import warnings
 
+import ocr_kroj
 import ocr_text
+from ocr_kroj import BOLD, GAP, ITALIC, SUP, SUP_END
 from ocr_obraz import detect_diagonal_split, preprocess_for_ocr
 
 
@@ -87,6 +90,23 @@ def extract_lines_with_boxes(res_list) -> list[tuple[float, float, float, float,
                     t,
                 ))
     return items
+
+
+def drop_cut_column(boxes, width):
+    """
+    Pomiń skrawki sąsiedniej strony: co najmniej trzy krótkie wiersze ucięte krawędzią skanu, stojące
+    poza kolumną tekstu. boxes to wiersze (y0, x0, y1, x1, tekst). Zwraca wiersze i liczbę pominiętych.
+    """
+    if any(box[0] is None for box in boxes):
+        return boxes, 0
+    dropped = []
+    for touching in (lambda box: box[1] <= .004 * width, lambda box: box[3] >= .996 * width):
+        cut = [box for box in boxes if touching(box) and box[3] - box[1] < .12 * width]
+        rest = [box for box in boxes if box not in cut]
+        if len(cut) >= 3 and rest and not any(
+                min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1]) for a in cut for b in rest):
+            dropped += cut
+    return [box for box in boxes if box not in dropped], len(dropped)
 
 
 def find_visual_opening_quotes_in_line(
@@ -290,17 +310,18 @@ def _insert_opening_quote_at_rel_x(text: str, rel_x: float, max_char_idx: int | 
         return text, False
     limit = L if max_char_idx is None else min(L, max_char_idx)
     candidates = []
-    for m in re.finditer(r'(?:^|(?<=[\s\(\[–—])|(?<=,,))(?=[A-Za-z\u00C0-\u024F0-9])', text):
+    for m in re.finditer(r'(?:^|(?<=[\s\(\[–—„"«“])|(?<=,,))(?=[A-Za-z\u00C0-\u024F0-9])', text):
         pos = m.start()
         if pos < limit:
-            if pos > 0 and text[pos - 1] in '„"«“':
-                continue
             candidates.append(pos)
     if not candidates:
         return text, False
 
     best_pos = min(candidates, key=lambda p: abs((p / float(L)) - rel_x))
     if abs((best_pos / float(L)) - rel_x) > 0.14:
+        return text, False
+    if best_pos > 0 and text[best_pos - 1] in '„"«“':
+        # Ten cudzysłów jest już w tekście, więc brakuje innego.
         return text, False
     if best_pos >= 2 and text[best_pos - 2:best_pos] == ",,":
         return text[:best_pos - 2] + "„" + text[best_pos:], True
@@ -707,17 +728,209 @@ def reading_order(items, blocks, img_h):
 
 def is_contents_line(row):
     """Pozycja spisu tresci: numer strony po wykropkowaniu albo za szeroka przerwa."""
-    if re.search(r"(?:\.{4,}|…{2,}|(?:\s\.){3,})\s*\d{1,3}$", " ".join(it[2] for it in row)):
+    if re.search(r"(?:\.{4,}|…{2,}|(?:\s\.){3,})\s*\d{1,3}$", ocr_kroj.bare(" ".join(it[2] for it in row))):
         return True
-    if len(row) < 2 or len(row[-1]) < 5 or not PAGE_NUMBER.fullmatch(row[-1][2]):
+    if len(row) < 2 or len(row[-1]) < 5 or not PAGE_NUMBER.fullmatch(ocr_kroj.bare(row[-1][2])):
         return False
     return row[-1][1] - row[-2][3] > 2 * (row[-1][4] - row[-1][0])
 
 
-def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tuple] | None = None) -> str:
+# bold i italic to udział liter w danym kroju, od 0 do 1.
+Line = namedtuple("Line", "y x text x1 y1 plain bold italic caps size")
+# Rola wiersza na stronie: poziom nagłówka, wyrównanie ("center", "right"), to, czy wiersz urywa się przed marginesem,
+# i to, czy po nim zawsze zaczyna się nowy (wykaz adresów, wiersz).
+Role = namedtuple("Role", "level align short cut", defaults=(0, None, False, False))
+
+
+def _median(values):
+    values = sorted(values)
+    return values[len(values) // 2] if values else 0
+
+
+MARK = f"[{ocr_kroj.BOLD}-{ocr_kroj.TAIL}]*"
+DASH_START = re.compile(rf"^({MARK}[-–—•])(?={MARK}[^\W\d_])")
+
+
+BULLET = re.compile(rf"^({MARK})[•▪■●]\s+")
+SECTION = re.compile(r"\d{1,2}(?:\.\d{1,2})+\.?\s+[^\W\d_]")
+
+
+def _row_text(row):
+    """Tekst wiersza z kolejnych ramek. Na styku zachodzących na siebie ramek model czyta literę dwa razy."""
+    text = row[0][2]
+    for a, b in zip(row, row[1:]):
+        last, part = ocr_kroj.bare(a[2])[-1:], b[2]
+        if len(a) == len(b) == 5 and b[1] < a[3] - 4 and last.isalpha():
+            part = re.sub(rf"^({MARK}){last}{MARK}[\s{GAP}{ocr_kroj.WEAK}]+", r"\1", part)
+        text += " " + part
+    return text
+
+
+def make_line(row, sizes):
+    # Od łącznika nie zaczyna się żaden wiersz. To myślnik listy, za którym model zgubił odstęp.
+    text = DASH_START.sub(r"\1 ", _row_text(row))
+    plain = ocr_kroj.bare(text)
+    known = len(row[0]) == 5
+    # Skrót „r.” albo jedna litera źle odczytana jako mała nie zmienia tytułu w zwykły tekst.
+    small, large = sum(map(str.islower, plain)), sum(map(str.isupper, plain))
+    caps = large > 0 and small <= (large >= 9) and not plain.endswith(".")
+    return Line(min(it[0] for it in row), row[0][1], text, max(it[3] for it in row) if known else None,
+                max(it[4] for it in row) if known else None, plain, *ocr_kroj.styled_share(text), caps,
+                max((sizes.get(tuple(it[:2]), 0) for it in row), default=0))
+
+
+def split_wide_rows(rows):
+    """Data z lewej i podpis z prawej stoją na jednej wysokości, ale nie tworzą jednego zdania."""
+    if any(len(it) < 5 for row in rows for it in row):
+        return rows
+    span = max((row[-1][3] for row in rows), default=0) - min((row[0][1] for row in rows), default=0)
+    out = []
+    for row in rows:
+        gaps = [k for k in range(1, len(row)) if row[k][1] - row[k - 1][3] > .2 * span]
+        if len(gaps) == 1 and not is_contents_line(row) and not any(PAGE_NUMBER.fullmatch(ocr_kroj.bare(it[2])) for it in row):
+            out += [row[:gaps[0]], row[gaps[0]:]]
+        else:
+            out.append(row)
+    return out
+
+
+def line_roles(lines, typical=0):
+    """
+    Rozpoznaj śródtytuły oraz wiersze na środku i przy prawym marginesie po ich położeniu i kroju.
+    typical to wielkość zwykłego druku całej strony, bo same wiersze mogą być tylko jej pasem z tytułem.
+    """
+    if not lines or any(line.x1 is None for line in lines):
+        return [Role() for _ in lines]
+    typical = typical or _median([line.size for line in lines if line.size])
+    largest = max(line.size for line in lines)
+    texts = [line for line in lines if not PAGE_NUMBER.fullmatch(line.plain)]
+    axis = _median([(line.x + line.x1) / 2 for line in texts])
+    spread = max((line.x1 - line.x for line in texts), default=0)
+    on_axis = [abs((line.x + line.x1) / 2 - axis) <= .015 * spread + 6 for line in texts]
+    centered = (len(texts) >= 2 and sum(on_axis) >= .6 * len(texts)
+                and max(line.x for line in texts) - min(line.x for line in texts) > 20)
+
+    # Długie wiersze ułożone na osi strony udają kolumnę, ale ich lewy brzeg jest nierówny.
+    edge = _median([line.x for line in texts])
+    all_centered = (centered and sum(on_axis) >= .9 * len(texts)
+                    and sum(abs(line.x - edge) > 10 for line in texts) >= .4 * len(texts))
+
+    def large(line):
+        """Poziom nagłówka złożonego większym pismem: podrozdział z numerem, tytuł rozdziału albo śródtytuł."""
+        return 4 if SECTION.match(line.plain) else 2 if line.size > 1.6 * typical else 3
+
+    def heading(line, body):
+        """Poziom nagłówka dla wiersza stojącego na środku."""
+        if line.caps and sum(c.isalpha() for c in line.plain) >= 4:
+            # Na stronie tytułowej wersalikami bywa też drobny druk, np. nazwa wydawnictwa.
+            return 0 if not body and line.size and line.size < .85 * largest else 3
+        if line.size > 1.25 * typical and any(c.isalpha() for c in line.plain):
+            return large(line)
+        # Ostatni wyraz śródtytułu bywa rozpoznany jako zwykły.
+        return 4 if line.bold > .6 else 0
+
+    roles, loose = [], {}
+    for i, line in enumerate(lines):
+        near = lines[max(0, i - 12):i + 13]
+        widest = max(other.x1 - other.x for other in near)
+        wide = [other for other in near if other.x1 - other.x >= .8 * widest]
+        # Akapity zaczynają się wcięciem, więc lewy margines wyznaczają wiersze wysunięte najdalej.
+        left, right = sorted(other.x for other in wide)[len(wide) // 4], _median([other.x1 for other in wide])
+        width = max(1, right - left)
+        # Kolumna tekstu ma oba marginesy wspólne dla wielu wierszy. Strona tytułowa ich nie ma.
+        same_right = sum(abs(other.x1 - right) <= .015 * width + 6 for other in wide)
+        same_left = sum(abs(other.x - left) <= 8 for other in near)
+        body = (same_right >= max(2, .6 * len(wide)) and same_left >= 2 and same_right + same_left >= 4
+                and not all_centered)
+        middle = (line.x + line.x1) / 2
+        if not body:
+            if centered and abs(middle - axis) <= .015 * spread + 6 and line in texts:
+                level = heading(line, False)
+                roles.append(Role(level, None if level else "center"))
+            else:
+                # Bez kolumny tekstu wiersz urywa się tam, gdzie zmieściłby się jeszcze następny wyraz.
+                following = lines[i + 1] if i + 1 < len(lines) else None
+                word = len(following.plain.split()[0]) + 1 if following and following.plain.split() else 0
+                room = max(other.x1 for other in near) - line.x1
+                cut = word > 0 and room > 1.2 * word * (line.x1 - line.x) / max(1, len(line.plain))
+                # Zdanie, które bez znaku przestankowego biegnie dalej małą literą, to nie wykaz.
+                cut = cut and not (following.plain[:1].islower() and re.search(r"[\w-]$", line.plain))
+                if not all_centered:
+                    loose[i] = cut
+                roles.append(Role())
+            continue
+        short = line.x1 < right - .12 * width
+        gap = min(line.x - left, right - line.x1)
+        standing_out = line.bold > .6 or line.italic > .6 or line.caps or line.size > 1.25 * typical
+        beside = [other for other in lines[max(0, i - 1):i + 2] if other is not line
+                  and max(other.y, line.y) - min(other.y1, line.y1) < .5 * (line.y1 - line.y)]
+        # Wspólna lewa krawędź z sąsiadem oznacza wcięcie całego bloku, a nie środkowanie.
+        indented = line.bold <= .6 and any(abs(other.x - line.x) <= 6 for other in beside)
+        if abs(middle - (left + right) / 2) <= .02 * width + 4 and gap >= (.04 if standing_out else .1) * width and not indented:
+            level = heading(line, True)
+            roles.append(Role(level, None if level else "center", short))
+        elif line.x - left > .4 * width and abs(right - line.x1) <= .03 * width:
+            roles.append(Role(0, "right", False))
+        else:
+            roles.append(Role(short=short))
+    # Wykaz adresów albo wiersz: większość wierszy o wspólnym lewym brzegu urywa się przed czasem, więc dzielą je wszystkie.
+    run = []
+    for i in range(len(lines) + 1):
+        if run and (i not in loose or abs(lines[i].x - lines[i - 1].x) > 12):
+            if sum(loose[k] for k in run[:-1]) >= .5 * (len(run) - 1) > 0:
+                for k in run[:-1]:
+                    roles[k] = Role(cut=True)
+            run = []
+        if i in loose:
+            run.append(i)
+    # Tytuł przy lewym marginesie: większe pismo albo numer podrozdziału i odstęp od tekstu z obu stron.
+    titled = [bool(SECTION.match(line.plain) and not re.search(r"[.,;:]$", line.plain)
+                   or line.size > 1.25 * typical and sum(map(str.isalpha, line.plain)) >= 3) for line in lines]
+    gaps = [b.y - a.y1 for a, b in zip(lines, lines[1:])]
+    dense, start = sorted(gaps)[len(gaps) // 4] if gaps else 0, 0
+    for end in range(1, len(lines) + 1):
+        if end < len(lines) and titled[end] == titled[start]:
+            continue
+        least = dense + .3 * (lines[start].y1 - lines[start].y)
+        if titled[start] and end - start <= 4 and end - start < len(lines) and (
+                not start or gaps[start - 1] > least) and (end == len(lines) or gaps[end - 1] > least):
+            for k in range(start, end):
+                if not (roles[k].level or roles[k].align):
+                    roles[k] = Role(large(lines[k]))
+        start = end
+    for i, (line, role) in enumerate(zip(lines, roles)):
+        if role.level or role.align or line.bold < 1:
+            continue
+        height = line.y1 - line.y
+        following = lines[i + 1] if i + 1 < len(lines) else None
+        if following and roles[i + 1].level and following.bold > .6 and following.y - line.y1 < .9 * height:
+            # Pierwszy wiersz długiego śródtytułu wypełnia całą szerokość.
+            roles[i] = Role(roles[i + 1].level)
+        elif role.short and not re.search(r"[.:,;]\W*$", line.plain) and not (
+                following and following.bold == 1 and following.y - line.y1 < .9 * height):
+            before = lines[i - 1] if i else None
+            if not before or re.search(r"[.!?:…]\W*$", before.plain) or line.y - before.y1 > .5 * height:
+                roles[i] = Role(3 if line.caps else 4)
+    return roles
+
+
+def _centered_block(lines, roles, i):
+    """Kolejne wiersze o tym samym wyrównaniu co wiersz i, bez większego odstępu między nimi."""
+    first = last = i
+    while first and roles[first - 1].align == roles[i].align and lines[first].y - lines[first - 1].y1 < .9 * (lines[i].y1 - lines[i].y):
+        first -= 1
+    while (last + 1 < len(lines) and roles[last + 1].align == roles[i].align
+           and lines[last + 1].y - lines[last].y1 < .9 * (lines[i].y1 - lines[i].y)):
+        last += 1
+    return lines[first:last + 1]
+
+
+def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tuple] | None = None,
+                           sizes: dict | None = None) -> str:
     """
     Sklada akapity tekstu, tabele i przypisy w kolejnosci czytania.
     items: (y0, x0, tekst) albo (y0, x0, tekst, x1, y1); table_blocks: (y0, markdown) albo (y0, markdown, x0, x1).
+    sizes: wielkosc pisma wierszy wedlug ich polozenia (y0, x0).
     """
     table_blocks = sorted(table_blocks or [], key=lambda tb: tb[0])
 
@@ -727,9 +940,9 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
     body = [it for it in items if note_y is None or it[0] <= note_y]
     note_rows = group_rows([it for it in items if note_y is not None and it[0] > note_y])
     # Usuwamy tylko odizolowane numery stron. Tresc dolnej strefy jest chroniona.
-    body = [it for it in body if not (PAGE_NUMBER.fullmatch(it[2]) and (
+    body = [it for it in body if not (PAGE_NUMBER.fullmatch(ocr_kroj.bare(it[2])) and (
         it[0] < .10 * img_h or (note_y is None and it[0] > .93 * img_h)))]
-    if len(note_rows) > 1 and len(note_rows[-1]) == 1 and PAGE_NUMBER.fullmatch(note_rows[-1][0][2]):
+    if len(note_rows) > 1 and len(note_rows[-1]) == 1 and PAGE_NUMBER.fullmatch(ocr_kroj.bare(note_rows[-1][0][2])):
         # Numer strony pod przypisami stoi poza ich lewym marginesem albo w wiekszym odstepie.
         last, above = note_rows[-1][0], note_rows[:-1]
         starts = [row[0][0] for row in above]
@@ -742,99 +955,178 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
     if note_y is not None:
         streams.append((note_rows, [b for b in table_blocks if b[0] >= note_y]))
 
+    typical = _median([size for it in body if (size := (sizes or {}).get(tuple(it[:2])))])
     blocks: list[str] = []
     cur_para = ""
     para_lines: list[bool] = []  # czy kolejne wiersze biezacego akapitu sa wciete
-    heading_bottom = None        # dolna krawedz naglowka, ktory moze miec ciag dalszy w nastepnym wierszu
+    item_x = None                # lewa krawedz pozycji listy, ktorej wiersze moga miec wiszace wciecie
+    open_block = None            # (rodzaj, dolna krawedz) naglowka lub bloku, ktory moze miec ciag dalszy
     in_footnotes = False
+    edge_y = {min((it[0] for it in body), default=None), max((it[0] for it in body), default=None) if note_y is None else None}
 
     def format_footnote_para(text: str) -> str:
         t = text.strip()
-        m = re.match(r"^(\d{1,3})[.)]?\s+(.+)$", t)
-        if m:
-            num, rest = m.group(1), m.group(2)
-            return f'<p class="footnote"><sup>{html.escape(num)}</sup> {html.escape(rest, quote=False)}</p>'
-        return f'<p class="footnote">{html.escape(t, quote=False)}</p>'
+        raised = re.match(rf"([{BOLD}{ITALIC}]*){SUP}([^{SUP_END}]*){SUP_END}[.)]?[\s{GAP}]*(.*)$", t)
+        if raised:
+            number, rest = raised[2], raised[1] + raised[3]
+            number = number if number.isdigit() else "?"
+        else:
+            m = re.match(rf"^([{BOLD}{ITALIC}]*)(\d{{1,3}})(?:[.)]?\s+|[.)]?{GAP}|(?=[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]))(.+)$", t)
+            number, rest = (m[2], m[1] + m[3]) if m else (None, t)
+        mark = f"<sup>{html.escape(number)}</sup> " if number else ""
+        return f'<p class="footnote">{mark}{html.escape(rest, quote=False)}</p>'
 
     def flush_para():
-        nonlocal cur_para
+        nonlocal cur_para, item_x
+        item_x = None
         if cur_para:
-            blocks.append(format_footnote_para(cur_para) if in_footnotes else cur_para.strip())
+            blocks.append(format_footnote_para(cur_para) if in_footnotes else BULLET.sub(r"- \1", cur_para.strip()))
             cur_para = ""
         para_lines.clear()
 
     for rows, stream_blocks in streams:
-        lines = [(min(it[0] for it in row), row[0][1], " ".join(it[2] for it in row),
-                  max(it[3] for it in row) if len(row[0]) == 5 else None,
-                  max(it[4] for it in row) if len(row[0]) == 5 else None) for row in rows]
-        events = [(line[0], 0, i) for i, line in enumerate(lines)] + [(b[0], 1, b[1]) for b in stream_blocks]
+        rows = rows if in_footnotes else split_wide_rows(rows)
+        lines = [make_line(row, sizes or {}) for row in rows]
+        roles = line_roles(lines, typical)
+        steps = [b.y - a.y for a, b in zip(lines, lines[1:]) if b.y > a.y + 5]
+        pitch = _median(steps) if len(steps) >= 3 else None
+        events = [(line.y, 0, i) for i, line in enumerate(lines)] + [(b[0], 1, b[1]) for b in stream_blocks]
         for _y, is_block, payload in sorted(events, key=lambda e: e[:2]):
             if is_block:
                 flush_para()
-                heading_bottom = None
+                open_block = None
                 blocks.append(payload)
                 in_footnotes = in_footnotes or "footnote-sep" in payload
                 continue
 
             i = payload
-            y, x, line_txt, x1, y1 = lines[i]
+            y, x, line_txt, x1, y1, plain, *_ = line = lines[i]
+            role = roles[i]
             near = lines[max(0, i - 8):i + 9]
-            margin = min(line[1] for line in near)
+            # Pojedynczy wysunięty wiersz, np. adres nad tekstem, nie wyznacza marginesu.
+            margin = min((a.x for a in near if any(b is not a and abs(a.x - b.x) <= 12 for b in near)),
+                         default=min(other.x for other in near))
             previous = lines[i - 1] if i else None
-            after_heading, heading_bottom = heading_bottom, None
+            before, open_block = open_block, None
             # Samodzielna strzalka pionowa (↓ / ↑ / ↕) zawsze jako osobny wiersz
-            if line_txt in ("↓", "↑", "↕"):
+            if plain in ("↓", "↑", "↕"):
                 flush_para()
-                blocks.append(line_txt)
+                blocks.append(plain)
                 continue
 
             # W sekcji przypisow dolnych (pod kreska) kazdy kolejny przypis zaczyna nowy mniejszy akapit
             if in_footnotes:
-                if cur_para and (x - margin > 22.0
-                                 or re.match(r"^\d{1,3}[.)]?\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]", line_txt)):
+                if cur_para and (x - margin > 22.0 or re.match(rf"[{BOLD}{ITALIC}]*{SUP}", line_txt)
+                                 or re.match(r"^\d{1,3}(?:[.)]?\s+[A-ZĄĆĘŁŃÓŚŹŻ„\"]|[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż])", plain)):
                     flush_para()
                 cur_para = ocr_text.join_word(cur_para, line_txt) if cur_para else line_txt
                 continue
 
-            # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
-            if re.match(r"^(?:Tabela|Tabl\.|Rys\.|[ŹŻZ]r[óo]d[łli1][oa])(?:\s|:)", line_txt, re.IGNORECASE):
+            if len(rows[i]) == 1 and y in edge_y and PAGE_NUMBER.fullmatch(plain):
+                # Numer strony. Liczba przy lewym marginesie, bez odstepu od tresci, moze byc koncem akapitu.
+                # O niej rozstrzygnie dopiero numeracja calej ksiazki.
                 flush_para()
-                blocks.append(f"**{line_txt}**" if re.match(r"^(Tabela|Rys\.)\s", line_txt) else line_txt)
+                other = lines[i - 1] if i else lines[1] if len(lines) > 1 else None
+                if not (pitch and other and (abs(y - other.y) > 1.5 * pitch or x - margin > 40)):
+                    blocks.append(plain)
                 continue
 
-            is_upper = line_txt == line_txt.upper() and any(c.isalpha() for c in line_txt) and not line_txt.endswith(".")
-            part = re.match(r"^(CZĘŚĆ|ROZDZIAŁ)\b", line_txt)
-            if is_upper and not part and after_heading is not None and y - after_heading < .9 * (y1 - y):
-                blocks[-1] = ocr_text.join_word(blocks[-1], line_txt)
-                heading_bottom = y1
-                continue
-            if is_upper and len(line_txt) >= 6:
+            # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
+            inside = plain[:1].islower() and re.search(r"[\w,-]$", ocr_kroj.bare(cur_para))
+            if not role.level and not inside and re.match(r"^(?:Tabela|Tabl\.|Rys\.|[ŹŻZ]r[óo]d[łli1][oa])(?:\s|:)", plain, re.IGNORECASE):
                 flush_para()
-                blocks.append(f"{'##' if part else '###'} {line_txt}")
-                heading_bottom = None if part else y1
+                blocks.append(f"**{plain}**" if re.match(r"^(Tabela|Rys\.)\s", plain) else line_txt)
+                continue
+
+            part = re.match(r"^(CZĘŚĆ|ROZDZIAŁ)\b", plain)
+            level = 2 if part else role.level or (3 if line.caps else 0)
+            close = before is not None and y1 is not None and y - before[1] < .9 * (y1 - y)
+            # Podtytuł innej wielkości to osobny nagłówek.
+            level_size = close and previous and line.size and previous.size
+            same_size = not level_size or max(line.size, previous.size) <= 1.12 * min(line.size, previous.size)
+            if (level > 2 or level and not line.caps) and close and same_size and before[0] == level and not re.search(r"[.!?:]\W*$", blocks[-1]):
+                blocks[-1] = ocr_text.join_word(blocks[-1], line_txt)
+                open_block = level, y1
+                continue
+            if role.level or line.caps and not role.align and len(plain) >= 6:
+                flush_para()
+                line_txt = re.sub(rf"^([{BOLD}{ITALIC}]*)[•·*]\s*", r"\1", line_txt)
+                if SECTION.match(plain):
+                    # Tuż za numerem model gubi wielkość litery.
+                    line_txt = re.sub(r"[^\W\d_]", lambda m: m[0].upper(), line_txt, count=1)
+                blocks.append(f"{'#' * level} {line_txt}")
+                open_block = None if part else (level, y1)
+                continue
+            current = ocr_kroj.bare(cur_para)
+            if role.align:
+                text = ocr_kroj.even_bold(html.escape(line_txt, quote=False))
+                if role.align == "center" and current.endswith("-") and plain[:1].islower():
+                    # Pierwsze wiersze bloku na srodku wypelnily cala szerokosc i wygladaly jak akapit.
+                    text = ocr_text.join_word(html.escape(cur_para, quote=False), text)
+                    cur_para = ""
+                flush_para()
+                if close and before[0] == role.align:
+                    joined = blocks[-1][:-4]
+                    # Dlugi tekst na srodku plynie dalej, a krotkie wiersze zachowuja podzial.
+                    # Wiersz płynie, jeśli następny wyraz już by się w nim nie zmieścił.
+                    word = (line.x1 - line.x) * (len(line.plain.split()[0]) + 1) / max(1, len(line.plain))
+                    block = _centered_block(lines, roles, i)
+                    flows = (len(block) > 3 and previous.x1 - previous.x + word
+                             > .97 * max(other.x1 - other.x for other in block))
+                    blocks[-1] = (ocr_text.join_word(joined, text) if flows or previous.plain.endswith("-")
+                                  else f"{joined}<br/>{text}") + "</p>"
+                else:
+                    blocks.append(f'<p class="{role.align}">{text}</p>')
+                open_block = role.align, y1
                 continue
 
             indented = x - margin > 26.0
-            ended = bool(re.search(r"[.!?:;…][”»)]?$", cur_para))
+            ended = bool(re.search(r"[.!?:;…][”»)]?$", current))
             if not previous:
                 # Poczatek szpalty kontynuuje akapit, jesli zdanie jeszcze trwa.
                 is_new_para = indented or ended
             elif indented:
                 # Kolejne wiersze bloku wcietego w calosci (cytat) tworza jeden akapit.
-                right = max((line[3] for line in near), default=0) if x1 is not None else 0
-                short = x1 is not None and previous[3] < right - .2 * (right - margin)
-                is_new_para = x - previous[1] > 13.0 or ended or short
+                right = max((other.x1 for other in near), default=0) if x1 is not None else 0
+                short = x1 is not None and previous.x1 < right - .2 * (right - margin)
+                # Kropka na końcu pełnego wiersza zamyka akapit tylko wtedy, gdy blok nie ma jeszcze drugiego wiersza.
+                is_new_para = x - previous.x > 13.0 or short or ended and not (len(para_lines) >= 2 and all(para_lines))
             else:
                 is_new_para = ended and len(para_lines) >= 2 and all(para_lines)
-            if re.match(r"^([•\-–—]|\d{1,2}[.)]|[a-z]\))\s+", line_txt):
+            lower = re.match(r"\W*[a-ząćęłńóśźż]", plain)
+            if current.endswith("-") and lower:
+                is_new_para = False
+            elif previous and (ended or not lower):
+                # Wiersz urwany przed prawym marginesem albo wyrazny odstep zamyka akapit.
+                is_new_para = is_new_para or roles[i - 1].short or bool(
+                    pitch and y - previous.y > (1.25 if ended and not lower else 1.5) * pitch)
+            if previous and x1 is not None and not (current.endswith("-") and lower):
+                if x >= previous.x1 or x1 <= previous.x or roles[i - 1].cut:
+                    # Wiersz bez wspólnego zakresu z poprzednim to osobny podpis.
+                    is_new_para = True
+                elif (max(x1 - x, previous.x1 - previous.x) < .3 * max(other.x1 - other.x for other in lines)
+                      and abs(x + x1 - previous.x - previous.x1) <= 24 and abs(x - previous.x) > 12 and not ended):
+                    # Podpis pod zdjęciem: krótkie wiersze o wspólnym środku.
+                    is_new_para = False
+            if item_x is not None and 8 < x - item_x < 90 and not (ended and roles[i - 1].short):
+                is_new_para = False
+            listed = re.match(r"^([•\-–—]|\d{1,2}[.)]|[a-z]\))\s+", plain)
+            if ended and re.match(r"\{\d{1,4}\}\s", plain):
+                # Numer ustępu w klamrach.
+                is_new_para = True
+            if listed:
                 # Myslnik otwiera pozycje listy lub kwestie, ale moze tez byc wtraceniem w srodku zdania.
-                following = lines[i + 1][2] if i + 1 < len(lines) else ""
-                aside = (re.match(r"[-–—]\s+[a-ząćęłńóśźż]", line_txt) and not indented and not ended
-                         and not re.match(r"[-–—•]\s", cur_para) and not re.match(r"[-–—•]\s", following))
-                is_new_para = is_new_para or not aside
+                following = lines[i + 1].plain if i + 1 < len(lines) else ""
+                aside = (re.match(r"[-–—]\s+[a-ząćęłńóśźż]", plain) and not indented and not ended
+                         and not re.match(r"[-–—•]\s", current) and not re.match(r"[-–—•]\s", following))
+                # Kwestia zaczęta wcięciem ma dalszy ciąg przy lewym marginesie, więc pauza stoi w jej środku.
+                inside = (re.match("[-–—]", plain) and para_lines[:1] == [True] and not indented and not roles[i - 1].short)
+                is_new_para = (is_new_para or not aside) and not inside
 
             if cur_para and is_new_para:
                 flush_para()
+            if listed and not cur_para:
+                item_x = x
             cur_para = ocr_text.join_word(cur_para, line_txt) if cur_para else line_txt
             para_lines.append(indented)
             if is_contents_line(rows[i]):

@@ -158,7 +158,8 @@ def _tables(img_bgr):
 
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape
-    bw = (gray < 195).astype(np.uint8)
+    # Na kolorowej okładce całe tło jest ciemniejsze niż linia na białym papierze.
+    bw = (gray < min(195.0, float(np.percentile(gray, 60)) - 40)).astype(np.uint8)
 
     bw_h = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))
     bw_v = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
@@ -396,73 +397,120 @@ def detect_diagonal_split(crop_bgr) -> tuple[str, tuple[int, int, int, int]] | N
     return None
 
 
+def dark_print(gray):
+    """Obraz z ciemnym drukiem na jasnym tle. Okładkę z jasnym drukiem na kolorze trzeba odwrócić."""
+    import numpy as np
+    paper = float(np.median(gray))
+    if paper < 200 and (gray > paper + 45).mean() > (gray < paper - 45).mean():
+        return 255 - gray
+    return gray
+
+
+def ink_mask(gray, exclude_bboxes=()):
+    """Farba wraz z bladym drukiem, bez cienia grzbietu i brzegu stykającego się z krawędzią skanu."""
+    import cv2
+    import numpy as np
+    H, W = gray.shape
+    ink = (gray < float(np.percentile(gray, 75)) - 32).astype(np.uint8)
+    for x0, y0, x1, y1 in exclude_bboxes:
+        ink[max(0, y0 - 4):y1 + 4, max(0, x0 - 4):x1 + 4] = 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)), connectivity=8)
+    drop = np.zeros(count, bool)
+    for i in range(1, count):
+        x, y, w, h = stats[i][:4]
+        drop[i] = ((x <= 2 or x + w >= W - 2) and w < .12 * W) or ((y <= 2 or y + h >= H - 2) and h < .06 * H)
+    ink[drop[labels]] = 0
+    return ink
+
+
+def missed_lines(gray, boxes):
+    """
+    Wiersze pisma, których nie obejmuje żadna ramka (y0, x0, y1, x1) z odczytu. Zwraca (x0, y0, x1, y1).
+    Wiersz to co najmniej pięć liter na jednej wysokości, gęsto obok siebie. Plamki i ryciny odpadają.
+    """
+    import cv2
+    import numpy as np
+    if len(boxes) < 3 or any(value is None for box in boxes for value in box):
+        return []
+    ink = ink_mask(dark_print(gray))
+    height = float(np.median([y1 - y0 for y0, _, y1, _ in boxes]))
+    left, right = int(min(box[1] for box in boxes)), int(max(box[3] for box in boxes))
+    for y0, x0, y1, x1 in boxes:
+        ink[max(0, int(y0)):int(y1) + 1, max(0, int(x0) - 6):int(x1) + 7] = 0
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    rows = []
+    for x, y, w, h, _ in sorted(stats[1:].tolist(), key=lambda s: s[1] + s[3] / 2):
+        if not (.25 * height <= h <= 1.1 * height and 2 <= w <= 2.5 * height and left - 4 <= x and x + w <= right + 4):
+            continue
+        middle = y + h / 2
+        if rows and middle - rows[-1][0][1] - rows[-1][0][3] / 2 < .5 * height:
+            rows[-1].append((x, y, w, h))
+        else:
+            rows.append([(x, y, w, h)])
+    found = []
+    for row in rows:
+        x0, x1 = min(s[0] for s in row), max(s[0] + s[2] for s in row)
+        y0, y1 = min(s[1] for s in row), max(s[1] + s[3] for s in row)
+        if len(row) >= 5 and x1 - x0 >= 3 * height and sum(s[2] for s in row) >= .35 * (x1 - x0) and y1 - y0 <= 1.6 * height:
+            found.append((x0, y0, x1, y1))
+    return found
+
+
+def text_margins(ink):
+    """Lewa i prawa krawędź druku liczona z liter, bo smuga na brzegu skanu nie jest marginesem."""
+    import cv2
+    import numpy as np
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    letters = stats[1:][(stats[1:, 3] >= 6) & (stats[1:, 3] <= 60) & (stats[1:, 2] >= 3) & (stats[1:, 2] <= 60)]
+    if len(letters) < 20:
+        return None
+    return int(np.percentile(letters[:, 0], 2)), int(np.percentile(letters[:, 0] + letters[:, 2], 98))
+
+
+# Wyżej kreska rzadko dzieli stronę. Pierwszy wiersz pod nią musi wtedy zaczynać się od numeru noty.
+HIGH_RULE = .62
+
+
 def detect_footnote_rules(img_bgr, exclude_bboxes: list[tuple[int, int, int, int]] | None = None) -> list[tuple[float, tuple[int, int, int, int]]]:
     """
     Wykrywa krotka pozioma kreske oddzielajaca przypisy dolne.
-    Wymaga pelnej izolacji kreski (czyste biale pasy nad i pod kreska oraz brak tekstu
-    w tym samym wierszu po prawej i po lewej), bez szerokiego domykania morfologicznego,
-    dzieki czemu gesty wiersz tekstu (np. 'skoncentrowane') nigdy nie zostaje pomylony z kreska.
+    Kreska zaczyna sie przy lewym marginesie tekstu, ma bialy pas nad soba i pod soba, a w jej
+    wierszu nie ma nic wiecej. Druk moze byc blady, przerywany i lekko pochylony.
     """
     import cv2
     import numpy as np
 
-    exclude_bboxes = exclude_bboxes or []
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     H, W = gray.shape
-    bw = (gray < 195).astype(np.uint8)
-    for (tx0, ty0, tx1, ty1) in exclude_bboxes:
-        bw[max(0, ty0 - 4):min(H, ty1 + 4), max(0, tx0 - 4):min(W, tx1 + 4)] = 0
-
-    # Domkniecie najwyzej 1x2 px (lata pojedyncza przerwe skanu, nie skleja odstepow miedzy literami!)
-    bw_h = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((1, 2), np.uint8))
-    min_w = max(45, int(W * 0.14))
-    h_open = cv2.morphologyEx(bw_h, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (min_w, 1)))
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(h_open, connectivity=8)
-
-    body_xs = np.where(bw[int(H * 0.15):int(H * 0.85), :] > 0)[1]
-    left_margin = int(np.percentile(body_xs, 1)) if len(body_xs) > 100 else int(W * 0.08)
-
-    gap_v = max(6, int(round(H * 0.008)))
-    max_h = max(6, int(round(H * 0.006)))
+    ink = ink_mask(gray, exclude_bboxes or [])
+    margins = text_margins(ink)
+    left, right = margins or (int(W * .08), W)
+    joined = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
+    lines = cv2.morphologyEx(joined, cv2.MORPH_OPEN, np.ones((1, max(45, int(W * .1))), np.uint8))
+    lines = cv2.morphologyEx(lines, cv2.MORPH_CLOSE, np.ones((3, 15), np.uint8))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(lines, connectivity=8)
+    gap = max(6, round(H * .008))
 
     rules = []
-    for i in range(1, n):
-        x, y, w, h, _area = st[i]
-        if not (int(H * 0.62) <= y <= int(H * 0.94)):
+    for x, y, w, h, _ in stats[1:count].tolist():
+        # Kreska na całą szerokość tekstu stoi nad dalszym ciągiem noty z poprzedniej strony.
+        whole = y > HIGH_RULE * H and abs(x - left) <= .02 * W and abs(x + w - right) <= .03 * W
+        if (not .3 * H <= y <= .95 * H or not max(45, W * .14) <= w <= W * .48 and not whole
+                or h > max(8, round(H * .007)) or abs(x - left) > W * .08):
             continue
-        if not (min_w <= w <= int(W * 0.48)):
+        # Bialy pas bezposrednio nad kreska i pod nia
+        if ink[max(0, y - gap - 2):y - 2, x:x + w].mean() > .02 or ink[y + h + 2:y + h + gap + 2, x:x + w].mean() > .02:
             continue
-        if h > max_h:
+        # Pusty dalszy ciag wiersza po obu stronach
+        beside = ink[max(0, y - 3):y + h + 3]
+        if beside[:, x + w + 10:].mean() > .012 or beside[:, max(0, left - 4):max(0, x - 8)].sum() > 20:
             continue
-        if abs(x - left_margin) > int(W * 0.08) and x > int(W * 0.18):
+        if ink[y + h + gap:y + h + int(H * .10), max(0, x - 10):int(W * .95)].sum() < 40:
             continue
-
-        # 1) Izolacja pionowa: bialy odstep bezposrednio nad i pod kreska
-        above_roi = bw[max(0, y - gap_v - 2):max(0, y - 2), x:x + w]
-        below_gap = bw[min(H, y + h + 2):min(H, y + h + gap_v + 2), x:x + w]
-        if above_roi.size > 0 and above_roi.mean() > 0.015:
-            continue
-        if below_gap.size > 0 and below_gap.mean() > 0.015:
-            continue
-
-        # 2) Izolacja pozioma: brak tekstu w tym samym wierszu po prawej i po lewej
-        right_roi = bw[max(0, y - 4):min(H, y + h + 4), min(W, x + w + 8):min(W, int(W * 0.95))]
-        if right_roi.size > 0 and right_roi.mean() > 0.012:
-            continue
-        left_roi = bw[max(0, y - 4):min(H, y + h + 4), max(0, left_margin - 4):max(0, x - 6)]
-        if left_roi.size > 0 and left_roi.mean() > 0.02:
-            continue
-
-        # 3) Ponizej bialego odstepu musi istniec tekst przypisu
-        below_text = bw[min(H, y + h + gap_v):min(H, y + h + int(H * 0.10)), max(0, x - 10):min(W, int(W * 0.92))]
-        if int(below_text.sum()) < 40:
-            continue
-
-        rules.append((float(y), (int(x), int(y), int(w), int(h))))
-
-    # Wybierz najnizszy poprawny separator przypisow
-    rules.sort(key=lambda r: r[0], reverse=True)
-    return rules[:1]
+        rules.append((float(y), (x, y, w, h)))
+    # Wybierz najnizszy poprawny separator przypisow. Kreska na cala szerokosc bywa tez linia stopki.
+    return sorted(rules, key=lambda rule: (rule[1][2] > W * .48, -rule[0]))[:1]
 
 
 def arrow_head(comp, shaft, center) -> int:

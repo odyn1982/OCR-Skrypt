@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Format surowych stron. Zwiększ po każdej zmianie odczytu lub składu strony, inaczej wznowienie użyje
 # stron zapisanych starszym kodem. Korekta słownikiem i łączenie stron nie wymagają zmiany.
-SCHEMA = 22
+SCHEMA = 23
 
 
 def digest(path):

@@ -60,6 +60,21 @@ rozdziel znakiem |. Wpisanie 0 wyłącza usuwanie.
   zadanie jeszcze raz z podanym tekstem. Usuwanie działa też w korekcie
   pliku MD, ale tam program nie zna granic stron.
 
+Wygląd strony
+
+Tryby cpu i Turbo odtwarzają ze skanu tytuły, środkowanie, pogrubienie,
+kursywę i przypisy. Reguły są wspólne dla wszystkich książek, więc nie
+ma tu nic do ustawiania.
+
+- Numery stron znikają same, gdy program znajdzie co najmniej trzy
+  kolejne. Pojedyncza liczba w tekście pozostaje.
+- Odsyłacz w tekście i przypis są połączone w obie strony. Jeśli model
+  źle odczytał małą cyfrę, numer wynika z kolejności przypisów.
+- Pogrubienie i kursywa zależą od jakości skanu. Na wyblakłych stronach
+  granica wyróżnienia może przesunąć się o jeden wyraz.
+- Tryb VL nie podaje położenia wyrazów, dlatego pogrubienia i kursywy
+  tam nie będzie.
+
 Przejście z wcześniejszych wersji
 
 Rozpakuj pełne wydanie do nowego folderu. Zachowaj własne słowniki oraz

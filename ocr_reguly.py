@@ -13,6 +13,34 @@ _RE_COMMA_ZE = re.compile(
 _RE_TEPIEJ_CTX = re.compile(r"\b([Ww]\s+)tępiej(\s+pracując)", flags=0)
 
 
+# Krótkie słowo przyklejone do długiego wyrazu (wyłączniedla).
+GLUED = re.compile(r"\b([^\W\d_]{5,}?)(dla|przez|przed|przy|oraz|jest|się|lecz|gdy|jako|też|już)\b")
+# Mała polska litera między wersalikami (NABOŻEńSTWO).
+SMALL_INSIDE_CAPS = re.compile(r"\b[A-ZĄĆĘŁŃÓŚŹŻ]+(?:[ąćęłńóśźż]+[A-ZĄĆĘŁŃÓŚŹŻ]+)+\b")
+RULERS = ("Paw[eł]|Pius|Jan|Leon|Benedykt|Grzegorz|Klemens|Innocent|Urban|Juliusz|Piotr|Karol|Ludwik|Henryk|Fryderyk|"
+          "Zygmunt|Bolesław|Mieszk|Kazimierz|Władysław|August|Aleksand|Mikołaj|Napoleon|Wilhelm|Franciszk|Franciszek|"
+          "Elżbie|Katarzyn|Filip|Jerz|Edward|Ryszard|Stefan")
+NUMBERED = "częś|cz\\.|tajemnic|tom|rozdzia|wojn|stop|klas|sob[oó]r|edycj|wydani|akt|ksi[ęą]g|Rzecz|RP\\b|w\\.|wiek"
+
+
+def _fix_roman(text):
+    """Liczba rzymska, w której część kresek model przeczytał jako cyfrę 1 albo rozsunął."""
+    def strokes(match):
+        value = re.sub(r"[ \t]", "", match[0]).replace("1", "I")
+        return value if len(value) <= 3 else match[0]
+
+    def mixed(match):
+        value = match[0].replace("1", "I")
+        roman = re.fullmatch(r"X{0,3}(?:IX|IV|V?I{0,3})", value)
+        return value if roman and len(re.findall("[IVX]", match[0])) > 1 else match[0]
+
+    text = re.sub(r"\b(?=[IVX1]*1)[IVX1]{3,}\b", mixed, text)
+    text = re.sub(r"\bI I I\b", "III", text)
+    text = re.sub(rf"\bI[I1]*(?: [I1]+)+(?= (?:{NUMBERED}))", strokes, text)
+    return re.sub(rf"(?<!\w)((?:{RULERS})\w* )((?=[1 ]*I)[I1]+(?: [I1]+)+)(?!\w)",
+                  lambda m: m[1] + strokes(re.match(".*", m[2])), text)
+
+
 def _bracket_inside_word(match, valid=None) -> bool:
     """Nawias nalezacy do wyrazu: (nie)pewnosc, zrobil(a)by. Po zwyklym nawiasie brakuje spacji."""
     before, bracket, following = match.groups()
@@ -51,8 +79,12 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
     s = re.sub(r',,([^"”\n]{1,140}?)[”"]', r"„\1”", s)
 
     s = re.sub(r"[ \t]+([,;:\!\?\)\]”])", r"\1", s)
-    s = re.sub(r"[ \t]+\.(?!\.\.)", ".", s)
+    s = re.sub(r"[ \t]+\.(?!\.)", ".", s)
     s = re.sub(r"([\(\[„])[ \t]+", r"\1", s)
+    # Zgubiona kropka wielokropka.
+    s = re.sub(r"(?<=[^\W\d_])\.\.(?=[\s)\]”\"]|$)|(?<=[(\[])\.\.(?=[)\]])", "...", s)
+    s = SMALL_INSIDE_CAPS.sub(lambda m: m[0].upper(), s)
+    s = _fix_roman(s)
     # Cudzyslow drugiego stopnia wystepuje w dwoch ukladach: «tekst» oraz »tekst«.
     s = re.sub(r"«[ \t]*([^«»\n]+?)[ \t]*»|(?<![^\s(„])»[ \t]*([^«»\n]+?)[ \t]*«(?!\w)",
                lambda m: f"«{m[1]}»" if m[1] else f"»{m[2]}«", s)
@@ -61,6 +93,9 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
                lambda m: m[0] if _bracket_inside_word(m, is_valid_word_fn) else f"{m[1]}{m[2]} {m[3]}", s)
 
     s = re.sub(r"(?<=[^\s|]) - (?=[^\s|])", " – ", s)
+    # Pauza z odstępem tylko po jednej stronie.
+    s = re.sub(r"(?<=[^\W\d_])([–—])(?= [^\W\d_])|(?<=[^\W\d_] )([–—])(?=[^\W\d_])",
+               lambda m: f" {m[1]}" if m[1] else f"{m[2]} ", s)
 
     def _fix_stray_hyphen(m: re.Match) -> str:
         """Dywiz wydrukowany w srodku wiersza. Przeniesienia rozstrzygnieto wczesniej."""
@@ -77,16 +112,29 @@ def _heuristic_clean_text_chunk(text: str, is_valid_word_fn=None) -> tuple[str, 
             return w1 + w2
         return m.group(0)
 
+    if is_valid_word_fn:
+        s = GLUED.sub(lambda m: m[0] if is_valid_word_fn(m[0]) or not is_valid_word_fn(m[1]) else f"{m[1]} {m[2]}", s)
+
+        # Zgubiony odstęp po kropce kończącej zdanie.
+        s = re.sub(r"(?<![^\s„(])([^\W\d_]{3,})\.([A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]*)(?=[\s,;:]|\.?$)",
+                   lambda m: f"{m[1]}. {m[2]}" if m[1].islower() and is_valid_word_fn(m[1]) and is_valid_word_fn(m[2].lower()) else m[0], s)
+
     # Nie rozstrzygaj ponownie pojedynczego styku w wieloczłonowym wyrazie.
     s = re.sub(r"(?<![\w’'-])([A-Za-z\u00C0-\u024F]{3,})-([a-ząćęłńóśźż]{2,})(?![\w’'-])",
                _fix_stray_hyphen, s)
 
+    s = re.sub(r'^"[ \t]+(?=\w)', "„", s)
+    # Prosty znak po wyrazie zamyka cudzysłów otwarty wcześniej, a nie tworzy pary z następnym takim znakiem.
+    s = re.sub(r'(?<=[\w.!?…)»])[ \t]?"(?=[\s,;:.?!)\](–-]|$)',
+               lambda m: "”" if s.count("„", 0, m.start()) > len(re.findall("[”\"]", s[:m.start()])) else m[0], s)
     # Cyfra przed znakiem " oznacza cale, chyba ze wczesniej otwarto cudzyslow.
-    s = re.sub(r'(?<!\d)"([^"\n]{1,140}?)"', r"„\1”", s)
+    s = re.sub(r'(?<!\d)(?:(?<![\w.!?…)])"|"(?=[\w„«]))([^"\n]{1,140}?)"', r"„\1”", s)
     s = re.sub(r'\(([A-Za-z\u00C0-\u024F][^"„”\n\(\)]{1,80}?)[”"]\)', r'(„\1”)', s)
-    s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\]]|$)',
+    s = re.sub(r'(?<=[A-Za-z\u00C0-\u024F0-9\.\!\?])"(?=[\s,;:\.\)\](]|$)',
                lambda m: '"' if s[m.start() - 1].isdigit()
                and s.count("„", 0, m.start()) <= s.count("”", 0, m.start()) else "”", s)
+
+    s = re.sub(r"(?<=”)\((?=[\w„])", " (", s)
 
     # Normalizacja naglowkow zrodel pod tabelami i rysunkami (np. Zródio:, Zrodio:, Żródlo: -> Źródło:)
     s = re.sub(r"(?m)^([ 	]*)[ŹŻZ]r[óo]d[łli1][o0]\s*:", r"\1Źródło:", s)

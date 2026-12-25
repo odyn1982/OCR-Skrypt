@@ -1,10 +1,12 @@
 """Kolejność czytania strony: wiersze, kolumny, akapity, nagłówki, pochylenie i numery stron."""
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import ocr_kroj
 import ocr_silnik as engine
 import ocr_uklad
 from test_obraz import FONTS, bgr
@@ -184,6 +186,67 @@ class Pochylenie(unittest.TestCase):
         cv2.line(rysunek, (100, 300), (800, 330), (0, 0, 0), 4)
         cv2.circle(rysunek, (450, 700), 200, (90, 90, 90), -1)
         self.assertEqual(engine.page_angle(rysunek), 0)
+
+
+class ZgubionyWiersz(unittest.TestCase):
+    """Detektor modelu potrafi pominąć cały wiersz. Pismo bez odczytu trzeba przeczytać jeszcze raz."""
+    ROWS = [180 + 37 * k for k in range(20)]
+
+    def skan(self):
+        im = np.full((1672, 1136, 3), 254, np.uint8)
+        for y in self.ROWS:
+            for x in range(145, 940, 17):
+                cv2.rectangle(im, (x, y), (x + 9, y + 15), (90, 90, 90), 2)
+        return im
+
+    def czytaj(self, im, missed, retry="odnaleziony wiersz"):
+        crops = []
+
+        def predict(image):
+            def row(y, text):
+                box = [145 if len(image) > 1200 else 16, y - 6, 960, y + 24]
+                x0, y0, x1, y1 = box
+                return dict(rec_texts=[text], rec_scores=[.97], rec_polys=[[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
+                            text_word=[[text]], text_word_boxes=[[box]])
+            if len(image) < 1200:
+                crops.append(image.shape)
+                return [row(24, retry)] if retry else []
+            return [row(y, f"wiersz {k}") for k, y in enumerate(self.ROWS) if k not in missed]
+        with patch.object(engine, "render_page", return_value=im):
+            return engine.pp_page(None, 1, im, predict), crops
+
+    def test_ponowny_odczyt(self):
+        for missed in ({7}, {19}, {7, 12}):
+            text, crops = self.czytaj(self.skan(), missed)
+            self.assertEqual(len(crops), len(missed))
+            for k in missed:
+                self.assertIn(f"wiersz {k - 1} odnaleziony wiersz", ocr_kroj.bare(text))
+
+    def test_pelny_odczyt_bez_powtorek(self):
+        self.assertEqual(self.czytaj(self.skan(), set())[1], [])
+
+    def test_brud_i_rycina_to_nie_wiersz(self):
+        im = self.skan()
+        im[1200:1500, 200:800] = 120
+        cv2.line(im, (145, 1000), (900, 1003), (80, 80, 80), 2)
+        for x in range(150, 900, 190):
+            im[1060:1066, x:x + 5] = 60
+        self.assertEqual(self.czytaj(im, set())[1], [])
+
+    def test_jasny_druk_na_kolorowej_okladce(self):
+        """Okładka nie jest tabelą, a białe litery na zielonym tle to też wiersze."""
+        rng = np.random.default_rng(1)
+        im = 255 - self.skan() // 2
+        im = np.where(im > 200, 252, 128 + rng.integers(-14, 15, im.shape)).astype(np.uint8)
+        im[::90] = 150
+        self.assertEqual(engine.detect_tables_with_cells(im), [])
+        text, crops = self.czytaj(im, {7})
+        self.assertEqual(len(crops), 1)
+        self.assertIn("wiersz 6 odnaleziony wiersz", ocr_kroj.bare(text))
+
+    def test_nieczytelny_wiersz_zostawia_znacznik(self):
+        text, _ = self.czytaj(self.skan(), {7}, retry=None)
+        self.assertIn("[Strona 1 wymaga sprawdzenia na skanie]", text)
 
 
 if __name__ == "__main__":

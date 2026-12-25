@@ -3,7 +3,7 @@
 ZE_CLAUSE_NEXT_WORDS = (
     "już", "nie", "jest", "są", "był", "była", "było", "były", "będzie", "będą",
     "można", "może", "mogą", "należy", "trzeba", "warto", "w", "na", "do", "o",
-    "od", "po", "przy", "przez", "dla", "ani", "to", "ten", "ta", "te", "tu",
+    "od", "po", "pod", "nad", "przed", "między", "bez", "za", "u", "przy", "przez", "dla", "ani", "to", "ten", "ta", "te", "tu",
     "tam", "właśnie", "również", "także", "nawet", "często", "zawsze", "nigdy",
     "każdy", "każda", "każde", "jeśli", "jeżeli", "gdy", "ponieważ", "jednak",
     "natomiast", "wówczas", "wtedy", "dopiero", "im", "co", "kto", "jak", "gdzie",
@@ -16,6 +16,7 @@ ZE_CLAUSE_NEXT_WORDS = (
 OCR_DISAMBIG_EXACT = {
     "tepiej": "lepiej",
     "Tepiej": "Lepiej",
+    "Najsw": "Najśw",
 }
 
 
@@ -65,6 +66,7 @@ PROTECTED_ABBREVS = {
 
 
 RULES_TIER_A = {
+    "q": [("ą", 0.30)],
     "l": [("ł", 0.48)],
     "a": [("ą", 0.65)],
     "e": [("ę", 0.65)],
@@ -103,6 +105,7 @@ RULES_TIER_B_1 = {
 
 
 RULES_TIER_B_2 = {
+    "hu": [("łu", 0.50)],
     "rn": [("m", 0.88)],
     "in": [("m", 0.92)],
     "ni": [("m", 0.94)],
@@ -117,7 +120,7 @@ RULES_TIER_B_2 = {
 
 # Częste słowa funkcyjne innych języków, które nie są polskimi wyrazami.
 FOREIGN_WORDS = set((
-    "the of and for with from der die das und von zur zum dem für les le des du aux une dans della dei del").split())
+    "the of and for with from der die das und von zur zum dem für les le des du aux une dans di della dei del").split())
 
 
 # Rdzen najczestszych polskich slow i odmian (Tier 1 = bardzo czeste ogolnopolskie, Tier 2 = czeste naukowe/ekonomiczne)

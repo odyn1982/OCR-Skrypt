@@ -16,19 +16,24 @@ import uuid
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
 import ocr_export
+import ocr_kroj
 import ocr_text
+from ocr_noty import settle_notes
 from ocr_obraz import (
+    HIGH_RULE,
     deskew_page,
     detect_footnote_rules,
     detect_standalone_arrows,
     detect_tables_with_cells,
     has_visible_content,
+    missed_lines,
     page_angle,
     preprocess_for_ocr,
 )
@@ -37,6 +42,7 @@ from ocr_slownik import download_all_polish_dicts, load_polish_corrector
 from ocr_storage import Checkpoints, atomic, check_paths, digest, publication
 from ocr_uklad import (
     assemble_page_markdown,
+    drop_cut_column,
     extract_lines_from_result,
     extract_lines_with_boxes,
     ocr_table_to_markdown,
@@ -282,17 +288,19 @@ def run_probe_and_write_bat(bat_out: Path) -> None:
 def apply_polish_html_typography(xhtml_fragment: str) -> str:
     """
     Polska mikrotypografia dla HTML/EPUB:
-      1) Akapity wypunktowane polpauza/pauza (<p>– tekst</p>) zamienia na
+      1) Akapity wypunktowane polpauza (<p>– tekst</p>) zamienia na
          <p class="dash-item"><span class="dash-mark">–</span>tekst</p>,
          dzieki czemu justowanie nie rozciaga sztucznie spacji po myslniku.
+         Pauza (—) otwiera kwestie dialogu, ktora pozostaje zwyklym akapitem.
       2) Wiaze polskie jednoliterowe spojniki (w, z, i, a, o, u, W, Z, I, A, O, U)
          twarda spacja &#160; z nastepnym slowem (likwidacja "sierotek" na koncu wiersza).
     """
     s = re.sub(
-        r"<p>([–—•])[\s\u00a0]+",
+        r"<p>([–•])[\s\u00a0]+",
         r'<p class="dash-item"><span class="dash-mark">\1</span>',
         xhtml_fragment,
     )
+    s = re.sub(r"<p>—[\s\u00a0]+", '<p><span class="speech-mark">— </span>', s)
     tokens = re.split(r"(<[^>]+>)", s)
     orphan_re = re.compile(r'(?<![A-Za-z\u00C0-\u024F0-9])([wziaouWZIAOU]) (?=[A-Za-z\u00C0-\u024F0-9„"(])')
     out = []
@@ -344,9 +352,14 @@ def save_printable_html(md_text: str, dst_html: Path, title: str, asset_root=Non
     text-align: justify;
     hyphens: auto;
   }}
-  h1, h2, h3, h4 {{ text-align: left; break-after: avoid; margin-top: 1.4em; }}
+  h1, h2, h3, h4 {{ text-align: center; break-after: avoid; margin: 1.4em 0 0.7em 0; hyphens: none; }}
+  h2 {{ font-size: 1.45em; }}
+  h3 {{ font-size: 1.2em; }}
+  h4 {{ font-size: 1.05em; }}
   p {{ margin: 0 0 0.65em 0; text-indent: 1.4em; }}
-  h1 + p, h2 + p, h3 + p {{ text-indent: 0; }}
+  p.center {{ text-align: center; text-indent: 0; margin: 0.9em 0; hyphens: none; }}
+  p.right {{ text-align: right; text-indent: 0; margin: 0.6em 0; }}
+  li p {{ text-indent: 0; }}
   table {{ border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 9.5pt; text-align: left; }}
   th, td {{ border: 1px solid #333; padding: 5px 7px; text-align: left; vertical-align: top; }}
   th {{ background-color: #f2f2f2; font-weight: bold; }}
@@ -404,6 +417,7 @@ def save_printable_html(md_text: str, dst_html: Path, title: str, asset_root=Non
     width: 0.95em;
     text-indent: 0;
   }}
+  span.speech-mark {{ display: inline-block; width: 1.3em; text-indent: 0; }}
   section.footnotes-sec {{
     margin: 0.35em 0 0.6em 0;
     padding: 0;
@@ -480,10 +494,17 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "", asset_
 
     css = (
         "body { font-family: Georgia, serif; line-height: 1.5; text-align: justify; margin: 0.55em 0.65em; }\n"
-        "h1, h2, h3 { text-align: left; break-after: avoid; page-break-after: avoid; }\n"
+        "h1, h2, h3, h4 { text-align: center; break-after: avoid; page-break-after: avoid; margin: 1.2em 0 0.6em 0; }\n"
+        "h2 { font-size: 1.45em; }\n"
+        "h3 { font-size: 1.2em; }\n"
+        "h4 { font-size: 1.05em; }\n"
         "p { margin: 0 0 0.58em 0; text-indent: 1.3em; }\n"
+        "p.center { text-align: center; text-indent: 0; margin: 0.9em 0; }\n"
+        "p.right { text-align: right; text-indent: 0; margin: 0.6em 0; }\n"
+        "li p { text-indent: 0; }\n"
         "p.dash-item { margin: 0 0 0.36em 0; padding-left: 1.35em; text-indent: -0.95em; text-align: justify; }\n"
         "span.dash-mark { display: inline-block; width: 0.95em; text-indent: 0; }\n"
+        "span.speech-mark { display: inline-block; width: 1.3em; text-indent: 0; }\n"
         "table { border-collapse: collapse; width: 100%; max-width: 100%; table-layout: fixed; margin: 0.8em 0; font-size: 0.78em; line-height: 1.28; text-align: left; word-wrap: break-word; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }\n"
         "tr { break-inside: avoid; page-break-inside: avoid; }\n"
         "th, td { border: 1px solid #333; padding: 3px 4px; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }\n"
@@ -687,7 +708,8 @@ def load_vl_pipeline(device: str):
 
 def load_ppocr_pipeline(device: str, threads: int):
     from paddleocr import PaddleOCR
-    options = dict(lang="pl", device=device)
+    # Położenie wyrazów w wierszu pozwala rozpoznać krój każdego z nich i odsyłacze do przypisów.
+    options = dict(lang="pl", device=device, return_word_box=True)
     if device == "cpu":
         options.update(cpu_threads=threads, enable_mkldnn=False)
     try:
@@ -704,7 +726,43 @@ def render_page(doc, page_no, scale):
             return bitmap.to_pil().convert("RGB").copy()
 
 
-def pp_page(doc, page_no, image, predict):
+def read_missed(image, found, predict, page_no):
+    """
+    Przeczytaj ponownie wiersze, których detektor modelu nie zaznaczył. Zwraca wyniki do dołączenia
+    oraz położenie wierszy, których nadal nie udało się odczytać.
+    """
+    import cv2
+    import numpy as np
+    pad, extra, unread = 16, [], []
+    for x0, y0, x1, y1 in missed_lines(image[:, :, 0], [box[:4] for box in extract_lines_with_boxes(found)]):
+        left, top = max(0, x0 - 12), max(0, y0 - 6)
+        crop = cv2.copyMakeBorder(image[top:y1 + 7, left:x1 + 13], pad, pad, pad, pad,
+                                  cv2.BORDER_CONSTANT, value=(255, 255, 255))
+        kept = {key: [] for key in ("rec_texts", "rec_polys", "text_word", "text_word_boxes")}
+        for result in predict(crop):
+            data = result.json["res"] if hasattr(result, "json") and isinstance(result.json, dict) and "res" in result.json else result
+            if not isinstance(data, dict) or data.get("rec_polys") is None or not len(data["rec_polys"]):
+                continue
+            words, places = data.get("text_word"), data.get("text_word_boxes")
+            for k, (text, poly) in enumerate(zip(data["rec_texts"], data["rec_polys"])):
+                poly = np.asarray(poly, dtype=np.float32) + (left - pad, top - pad)
+                if sum(c.isalnum() for c in str(text)) < 3 or not y0 < poly[:, 1].mean() < y1:
+                    continue
+                known = words is not None and places is not None and k < len(words) and k < len(places)
+                kept["rec_texts"].append(text)
+                kept["rec_polys"].append(poly)
+                kept["text_word"].append(list(words[k]) if known else [])
+                kept["text_word_boxes"].append(
+                    np.asarray(places[k], dtype=np.float32).reshape(-1, 4) + (left - pad, top - pad) * 2 if known else [])
+        if kept["rec_texts"]:
+            extra.append(kept)
+        else:
+            unread.append((x0, y0, x1, y1))
+            warnings.warn(f"Strona {page_no}: nie odczytano wiersza na wysokości {round(100 * y0 / len(image))}%.")
+    return extra, unread
+
+
+def pp_page(doc, page_no, image, predict, book=None):
     import cv2
     import numpy as np
     # Wykryj kąt raz. Zastosuj tę samą geometrię na obu renderach.
@@ -718,7 +776,7 @@ def pp_page(doc, page_no, image, predict):
     arrows = detect_standalone_arrows(aligned, exclude_bboxes=exclusions)
     rules = detect_footnote_rules(aligned, exclude_bboxes=exclusions)
     masked = aligned.copy() if tables or arrows or rules else aligned
-    blocks, notes = [], []
+    blocks, notes, zones, book = [], [], [], [] if book is None else book
     if tables or rules:
         hi = cv2.cvtColor(np.asarray(render_page(doc, page_no, 4.2)), cv2.COLOR_RGB2BGR)
         hi = deskew_page(hi, angle)
@@ -735,7 +793,7 @@ def pp_page(doc, page_no, image, predict):
                     block += "\n\n[Tabela wymaga sprawdzenia na skanie]"
             blocks.append((float(y0), block, x0, x1))
             masked[max(0, y0 - 2):y1 + 2, max(0, x0 - 2):x1 + 2] = 255
-        for fy, (_, y, _, h) in rules:
+        for fy, (_, y, w, h) in rules:
             if any(box[3] > y for box in exclusions):
                 warnings.warn("Tabela w strefie przypisu. Pozostały tekst zachowano w odczycie strony.")
                 continue
@@ -745,12 +803,19 @@ def pp_page(doc, page_no, image, predict):
                 pad = 16
                 padded = cv2.copyMakeBorder(preprocess_for_ocr(crop), pad, pad, pad, pad,
                                              cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                boxes = extract_lines_with_boxes(predict(padded))
-                for cy, cx, text, *corner in restore_visual_opening_quotes(padded, boxes):
-                    if cy is not None:
-                        notes.append(((start + max(0, cy - pad)) / ry, max(0, cx - pad) / rx, text,
-                                      max(0, corner[0] - pad) / rx, (start + max(0, corner[1] - pad)) / ry))
-            if notes:
+                found = list(predict(padded) or [])
+                found += read_missed(padded, found, predict, page_no)[0]
+                lines = restore_visual_opening_quotes(padded, ocr_kroj.opening_quotes(padded, extract_lines_with_boxes(found), found))
+                lines = [line for line in lines if line[0] is not None]
+            else:
+                lines = []
+            first = min(lines, key=lambda line: line[:2])[2].translate(ocr_kroj.RAISED) if lines else ""
+            wide = w > .48 * width
+            if (lines and (wide or y < HIGH_RULE * height) and not re.match(r"\W{0,2}(?:\d{1,3}(?!\d)|\*)", first)
+                    and not (wide and first[:1].islower())):
+                continue
+            if lines:
+                zones.append((padded, lines, found, start, pad))
                 blocks.append((fy, '<hr class="footnote-sep"/>'))
                 masked[max(0, y - 2):, :] = 255
             else:
@@ -759,21 +824,34 @@ def pp_page(doc, page_no, image, predict):
     for _, _, _, (x, y, w, h) in arrows:
         masked[max(0, y-2):y+h+2, max(0, x-2):x+w+2] = 255
     body = preprocess_for_ocr(masked)
-    boxes = extract_lines_with_boxes(predict(body))
+    found = list(predict(body) or [])
+    extra, unread = read_missed(body, found, predict, page_no)
+    found += extra
+    blocks += [(float(y0), ocr_text.review_note(page_no)) for _, y0, _, _ in unread[:1]]
+    boxes, cut = drop_cut_column(extract_lines_with_boxes(found), width)
+    if cut:
+        warnings.warn(f"Strona {page_no}: pominięto tekst sąsiedniej strony ucięty krawędzią skanu (wierszy: {cut}).")
     if not boxes and has_visible_content(masked[:, :, 0]):
-        boxes = extract_lines_with_boxes(predict(masked))
+        found = predict(masked)
+        boxes = extract_lines_with_boxes(found)
         if not boxes:
             warnings.warn(f"Strona {page_no}: nie rozpoznano części widocznej treści.")
             # Znacznik nalezy do tresci strony, wiec stoi przed kreska przypisow.
             blocks.append((min((b[0] for b in blocks if "footnote-sep" in b[1]), default=height) - 1.0,
                            ocr_text.review_note(page_no)))
-    items = restore_visual_opening_quotes(body, boxes)
-    items.extend(notes)
+    boxes = restore_visual_opening_quotes(body, ocr_kroj.opening_quotes(body, boxes, found))
+    items, sizes = ocr_kroj.style(body, boxes, found, book)
+    # Noty mierzymy po tekście strony, bo to on mówi, jak gruby jest zwykły druk.
+    for padded, lines, printed, start, pad in zones:
+        for y0, x0, text, x1, y1 in ocr_kroj.style(padded, lines, printed, book)[0]:
+            notes.append(((start + max(0, y0 - pad)) / ry, max(0, x0 - pad) / rx, text,
+                          max(0, x1 - pad) / rx, (start + max(0, y1 - pad)) / ry))
+    items = items + notes
     if all(it[0] is not None for it in items):
         items.extend((y, x, sym, box[0] + box[2], box[1] + box[3]) for y, x, sym, box in arrows)
     else:
         items.extend((None, None, sym) for _, _, sym, _ in arrows)
-    return assemble_page_markdown(items, height, table_blocks=blocks)
+    return assemble_page_markdown(items, height, blocks, sizes)
 
 
 def vl_page(model, image, cache, out_dir):
@@ -823,6 +901,15 @@ def remove_phrases(pages, phrases, corrector, first_page=None):
 
 def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True):
     valid = corrector.is_valid_any_case if corrector else None
+    pages, numbers = ocr_text.remove_page_numbers(pages) if merge else (pages, 0)
+    if numbers:
+        print(f"[USUNIĘTO] Numery stron, liczba miejsc: {numbers}")
+    pages = [ocr_kroj.resolve_tails(page, valid) for page in pages]
+    # Nazwa własna, której nie ma w słowniku, powtarza się zwykle na innych stronach książki.
+    words = Counter(word for page in pages for word in re.findall(r"[^\W\d_]{3,}", re.sub(
+        rf"\w*[{ocr_kroj.GAP}{ocr_kroj.WEAK}]\w*", " ", page).lower()))
+    seen = {word for word, count in words.items() if count > 1}
+    pages = settle_notes([ocr_kroj.resolve_gaps(page, valid, seen) for page in pages])
     pages = [ocr_text.resolve_breaks(page, valid) for page in pages]
     if heuristics and merge:
         pages = ocr_text.remove_running_heads(pages)
@@ -836,6 +923,7 @@ def finalize(pages, target, corrector, heuristics, mode, title, author, root, me
     text = ocr_text.join_pages(pages)
     if heuristics:
         text, _ = heuristic_cleanup_markdown(text, valid)
+    text = ocr_kroj.publish(text)
     with publication(target) as staged:
         staged.write_text(text, encoding="utf-8")
         save_printable_html(text, staged.with_suffix(".html"), title, root)
@@ -868,7 +956,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                         model=model_revision, threads=threads,
                         pir=PIR_AT_STARTUP)
         cache = Checkpoints(input_pdf, cache_base, settings)
-        pages, model = [], None
+        pages, model, book = [], None, []
         executed = 0
         start = time.monotonic()
         print(f"[PRACA] {cache.root} | {mode}, {device} | {settings['model']}")
@@ -906,7 +994,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                 if mode == "vl":
                     raw, assets = vl_page(model, image, cache, output_md.parent)
                 else:
-                    raw = pp_page(doc, page_no, image, predict)
+                    raw = pp_page(doc, page_no, image, predict, book)
                 note = ocr_text.review_note(page_no)
                 if not raw.strip() and has_visible_content(np.array(image.convert("L"))):
                     raw = note
@@ -947,7 +1035,7 @@ def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristic
         raise RuntimeError("Brak polskiego słownika. Użyj --no-dict albo pobierz słowniki.")
     suffix = "_popr_koniec" if footnotes_mode == "end" else "_popr"
     target = check_paths(input_md, output or input_md.with_name(input_md.stem + suffix + ".md"))
-    raw = input_md.read_text(encoding="utf-8-sig")
+    raw = ocr_kroj.restore(input_md.read_text(encoding="utf-8-sig"))
     pages = remove_phrases([raw], remove, corrector)
     return finalize(pages, target, corrector, use_heuristics, footnotes_mode,
                     title or input_md.stem, author, input_md.parent, merge=False)

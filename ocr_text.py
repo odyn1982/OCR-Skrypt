@@ -3,6 +3,8 @@ import html
 import re
 import unicodedata
 
+import ocr_kroj
+
 FENCE = re.compile(r'^ {0,3}([~' + chr(96) + r']{3,})')
 PROTECTED = re.compile(
     r'(?is)<(code|svg|pre|script|style|math)\b[^>]*>.*?</\1\s*>'
@@ -49,8 +51,9 @@ def lines(text):
 
 
 def transform(md, edit):
-    """Zachowuje podziały wierszy, składnię Markdown i zawartość kodu."""
+    """Zachowuje podziały wierszy, składnię Markdown, zawartość kodu oraz krój pisma."""
     out, block = [], []
+    edit = ocr_kroj.keep(edit)
     def flush():
         s = ''.join(block)
         block.clear()
@@ -78,10 +81,19 @@ BROKEN = re.compile(r'(\w+)-' + BREAK + r'(\w+)')
 
 def join_word(left, right):
     """Połącz dwa wiersze. Przy dywizie na końcu wiersza zapamiętaj miejsce podziału."""
-    a, b = left[-2:-1], right[:1]
-    if left.endswith('-') and (a.isalpha() and b.isalpha() or a.isdigit() and b.isdigit()):
-        return left + BREAK + right
+    end = ocr_kroj.bare(left[-8:])
+    a, b = end[-2:-1], ocr_kroj.bare(right[:8])[:1]
+    if end.endswith('-') and (a.isalpha() and b.isalpha() or a.isdigit() and b.isdigit()):
+        return ocr_kroj.join_broken(left, right, BREAK)
     return left + ' ' + right
+
+
+MARKED = dict(a='ą', c='ć', e='ę', l='ł', n='ń', o='ó', s='ś', z='żź')
+
+
+def _one_mark_short(word, known):
+    """Czy wyraz jest w słowniku po przywróceniu jednego polskiego znaku (nasta-pią, czysto-sci)."""
+    return any(known(word[:i] + mark + word[i + 1:]) for i, char in enumerate(word) for mark in MARKED.get(char, ''))
 
 
 def resolve_breaks(text, valid=None):
@@ -99,6 +111,10 @@ def resolve_breaks(text, valid=None):
             return whole
         if suffix.lower() in {'i', 'a', 'lub', 'albo', 'oraz', 'czy'}:
             return prefix + '- ' + suffix
+        # Nazwa własna w środku zdania (Anni-bale): łącznik miałby po sobie wielką literę.
+        name = prefix[0].isupper() and suffix.islower() and re.search(r'[\w,] [\ue010-\ue018„(]*\Z', text[:match.start()])
+        if not compound and (name or _one_mark_short(whole, known)):
+            return whole
         if known(prefix) and known(suffix):
             return hyphenated
         adjective = not valid or any(known(prefix[:-1] + end) for end in 'yi')
@@ -157,7 +173,7 @@ def inject(body, number, uid, reserved=()):
     n = re.escape(number)
     tail = r"""(?=[.,;:!?\)\]\s"'”»]|$)"""
     candidates = [rf'<sup>\s*{n}\s*</sup>', rf'(?<=[^\W\d_][^\W\d_][^\W\d_]){n}' + tail,
-                  r"""(?<=["”»'\)\]])\s*""" + n + tail]
+                  r"""(?<=["”»'\)\]])[,.]?\s*""" + n + tail]
     if len(number) == 2 and number.startswith("1") and number[1] not in reserved:
         # Rozstrzygnij pomyłkę l/I przed opcją brakującej jedynki.
         candidates += [r'(?<=[^\W\d_][^\W\d_][^\W\d_])[lI]' + number[1] + tail,
@@ -310,14 +326,19 @@ def continue_paragraph(before, after, valid=None):
     following = [b.strip() for b in re.split(r'\n\s*\n', after) if b.strip()]
     if not prev or not following:
         return None
-    end, start = LINK.sub('', prev[-1]).rstrip(), following[0]
+    end, start = ocr_kroj.bare(LINK.sub('', prev[-1])).rstrip(), ocr_kroj.bare(following[0])
     if (prev[-1].startswith(('#', '|', '<', '![', '**Tabela', '**Rys.')) or REVIEW.search(prev[-1])
             or end.endswith(('>', '.', '!', '?', ':', ';')) or end in ('↓', '↑', '↕')):
         return None
     broken = end.endswith('-') and end[-2:-1].isalpha() and start[0].isalpha()
-    if not (broken or start[0].islower()):
+    # Nazwa własna, cudzysłów lub „III Tajemnicy” na początku strony też może należeć do urwanego zdania.
+    # Podpis i tytuł są krótkie.
+    open_end = (len(end) > 100 and re.search(r'[a-ząćęłńóśźż,]$| [-–—]$', end) and not re.match(r'[-–—•*]\s|\d+[.)]\s', end)
+                and re.match(r'[„"«(]?[^\W\d_]', start)
+                and not re.match(r'\W?(?![IVXLC]+ [^\W\d_][a-ząćęłńóśźż])[^\W\d_a-ząćęłńóśźż]{2}', start))
+    if not (broken or start[0].islower() or open_end):
         return None
-    prev[-1] = resolve_breaks(join_word(prev[-1], start), valid)
+    prev[-1] = resolve_breaks(join_word(prev[-1], following[0]), valid)
     return '\n\n'.join(prev), '\n\n'.join(following[1:])
 
 
@@ -362,6 +383,34 @@ def remove_running_heads(pages):
                 known = any(name(h[0].lstrip('#')) == title for h in HEADING.finditer(before))
                 drop.update(run if known else run[1:])
     return [parts[i][2] if i in drop else page for i, page in enumerate(pages)]
+
+
+def remove_page_numbers(pages):
+    """
+    Usuń numery stron, które zostały jako osobny akapit na początku lub końcu strony albo przy przypisach.
+    Numerem jest liczba rosnąca razem ze stronami, na co najmniej trzech z nich. Zwraca strony i liczbę usunięć.
+    """
+    split = [re.split(r'\n\s*\n', page.strip()) for page in pages]
+    places = {}
+    for index, blocks in enumerate(split):
+        if len(blocks) < 2:
+            continue
+        rule = next((k for k, block in enumerate(blocks) if re.match(SEP, block, flags=re.I)), len(blocks))
+        for k in sorted({0, rule - 1, len(blocks) - 1} - {-1}):
+            plain = ocr_kroj.bare(re.sub(r'<(?!hr)[^>]*>', '', blocks[k])).strip()
+            number = re.fullmatch(r'(?:[-–—•*]\s*)?(\d{1,3})(?:\s*[-–—•*])?', plain)
+            if number:
+                places.setdefault(int(number[1]) - index, {}).setdefault(index, k)
+    count = 0
+    for found in places.values():
+        if len(found) >= 3:
+            for index, k in found.items():
+                if split[index][k]:
+                    split[index][k] = ''
+                    count += 1
+    if not count:
+        return pages, 0
+    return ['\n\n'.join(block for block in blocks if block) for blocks in split], count
 
 
 # Litery, które OCR najczęściej myli. Porównanie pomija też wielkość liter, znaki diakrytyczne i odstępy.

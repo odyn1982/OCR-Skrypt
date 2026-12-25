@@ -1,6 +1,6 @@
 # OCR-Skrypt
 
-Program dla Windows przekształca skan książki w PDF w pliki Markdown, HTML do druku i EPUB 3 z nawigacją NCX. Rozpoznaje polski tekst, rekonstruuje tabele i łączy przypisy z odsyłaczami.
+Program dla Windows przekształca skan książki w PDF w pliki Markdown, HTML do druku i EPUB 3 z nawigacją NCX. Rozpoznaje polski tekst, zachowuje tytuły, pogrubienie i kursywę, rekonstruuje tabele, łączy przypisy z odsyłaczami i usuwa numery stron.
 
 1. Pobierz [najnowsze wydanie](https://github.com/odyn1982/OCR-Skrypt/releases/latest) i rozpakuj cały ZIP w nowym folderze.
 2. Przygotuj Python 3.12 x64 i przeciągnij PDF na `START_OCR_AUTO.bat`. Pierwsza instalacja oraz pobranie modeli wymagają dostępu do sieci.
@@ -15,6 +15,10 @@ Pozycja **Usuń tekst** kasuje dopisek, który powtarza się na stronach skanu, 
 ![Menu START z wyborem funkcji](docs/menu-v21/START-1.png)
 
 [Podgląd ustawień przed uruchomieniem](docs/menu-v21/START-2.png) · [Skróty klawiszowe](docs/WYDANIE-v21.md)
+
+### Wygląd strony
+
+W trybach CPU i Turbo program mierzy pismo na skanie i odtwarza tytuły, środkowanie, pogrubienie, kursywę oraz przypisy. Ustawień dla konkretnej książki nie trzeba podawać. Wyblakły lub krzywy druk nadal może dać pojedyncze pomyłki, dlatego ważny tekst porównaj ze skanem. Tryb VL nie odtwarza pogrubienia ani kursywy.
 
 ### Korekta tekstu
 

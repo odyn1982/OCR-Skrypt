@@ -339,6 +339,10 @@ class PolishOCRCorrector:
 
         is_cap = word[0].isupper() and not word.isupper()
         best = self._find_best_candidate(norm_low, is_capitalized=is_cap)
+        if best is None and word.islower() and len(word) > 6:
+            # Na wyblakłym brzegu strony ginie pierwsza litera wiersza (akwitnie → zakwitnie).
+            whole = [letter + word for letter in "aąbcćdeęfghijklłmnńoóprsśtuwyzźż" if self.is_valid(letter + word)]
+            best = whole[0] if len(whole) == 1 else None
         if best is not None:
             res = apply_case_pattern(word, best)
             self._word_cache[word] = res
@@ -385,6 +389,22 @@ class PolishOCRCorrector:
                 options.add("-".join(candidate))
         return options.pop() if len(options) == 1 else value
 
+    def _capitals(self, match) -> str:
+        """
+        Krótki wyraz z wersalików to zwykle skrót. Zgubiony polski znak przywróć tylko w tytule z samych
+        wersalików (UKLAD NABOŻEŃSTWA) i wtedy, gdy książka zna ten wyraz (JAN PAWEL II, a dalej Paweł).
+        """
+        word = match[0]
+        fixed = self._compound_part(word)
+        if not fixed or fixed == word:
+            return word
+        line = match.string[match.string.rfind("\n", 0, match.start()) + 1:].split("\n", 1)[0]
+        letters = [char for char in line if char.isalpha()]
+        # Model czasem podaje w wersalikach jedną małą literę (NABOŻEńSTWA).
+        title = (sum(map(str.isupper, letters)) >= .9 * len(letters)
+                 and any(len(other) > 5 for other in re.findall(r"[^\W\d_]+", line)))
+        return fixed if title or self.corpus_counts.get(fixed.lower(), 0) > 1 else word
+
     @staticmethod
     def _foreign_context(match) -> bool:
         """Wyraz w obcojęzycznym tytule: do trzech wyrazów dalej stoi obcy spójnik, przyimek lub rodzajnik."""
@@ -394,15 +414,39 @@ class PolishOCRCorrector:
         near = re.findall(r"[^\W\d_]+", before)[-3:] + [match[0]] + re.findall(r"[^\W\d_]+", after)[:3]
         return any(word.lower() in FOREIGN_WORDS for word in near)
 
+    def _foreign_neighbour(self, match, fixed: str) -> bool:
+        """
+        Obok stoi długi wyraz, którego słownik nie zna i nie umie poprawić (water retention). Oba są wtedy obce.
+        Samo dopisanie polskich znaków jest pewniejsze, więc takiej poprawki to nie dotyczy.
+        """
+        if strip_diacritics(match[0]) == strip_diacritics(fixed):
+            return False
+        text, before = match.string, self.fixes_count
+        near = re.search(r"(?<![^\W\d_-])[^\W\d_]{6,}(?= +\Z)", text[max(0, match.start() - 40):match.start()]), re.match(
+            r" +([^\W\d_]{6,})(?![\w-])", text[match.end():match.end() + 40])
+        words = [word for word in (near[0] and near[0][0], near[1] and near[1][1]) if word]
+        foreign = any(word.islower() and word.isascii() and not self.is_valid_any_case(word)
+                      and self.correct_word(word) == word for word in words)
+        self.fixes_count = before
+        return foreign
+
     def _looks_like_name(self, match, fixed: str) -> bool:
         """
         Wielka litera w środku zdania oznacza nazwę. Nie zamieniaj jej na zwykły rzeczownik (Ranke → Rankę),
         chyba że długi wyraz różni się wyłącznie polskimi znakami.
         """
         word = match[0]
-        if not word[0].isupper() or word.isupper() or not re.search(r"[\w,]\s+\Z", match.string[:match.start()]):
+        if not word[0].isupper() or word.isupper() or not re.search(r"[\w,][ \t]*\n?[ \t]*\Z", match.string[:match.start()]):
+            return False
+        if re.search("q(?!u)", word.lower()):
             return False
         if self._name_lookup(fixed):
+            # Imię złożone z innych liter to inna osoba (Amette → Anettę), chyba że występuje w książce.
+            # Zlewające się litery (Delfmatu → Delfinatu, Adarn → Adam) to dalej to samo imię.
+            shape = [strip_diacritics(text).lower().replace("fm", "fin").replace("rn", "m") for text in (word, fixed)]
+            return shape[0] != shape[1] and not self.corpus_counts.get(fixed.lower())
+        if strip_diacritics(word) == strip_diacritics(fixed) and self.corpus_counts.get(fixed.lower(), 0) > 1:
+            # Ten sam wyraz stoi w książce z polskim znakiem (Cialo i Krew, a dalej ciało).
             return False
         return len(word) < 7 or strip_diacritics(word) != strip_diacritics(fixed)
 
@@ -424,8 +468,12 @@ class PolishOCRCorrector:
                 fixed = self._correct_hyphenated(value)
                 self.fixes_count += int(fixed != value)
                 return fixed
+            if value.isupper() and 3 < len(value) < 6:
+                fixed = self._capitals(m)
+                self.fixes_count += int(fixed != value)
+                return fixed
             fixed = self.correct_word(value)
-            if fixed != value and self._looks_like_name(m, fixed):
+            if fixed != value and (self._looks_like_name(m, fixed) or self._foreign_neighbour(m, fixed)):
                 self.fixes_count -= 1
                 return value
             return fixed

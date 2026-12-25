@@ -6,6 +6,8 @@ import re
 import tempfile
 import unittest
 
+import ocr_kroj
+import ocr_reguly
 import ocr_silnik as engine
 import ocr_uklad
 import ocr_text
@@ -37,7 +39,7 @@ PRZENIESIENIA = [
     ("pro-", "ces"), ("po-", "woli"), ("no-", "wy"), ("podstawo-", "we"), ("współdziała-", "nie"),
     ("go-", "spodarki"), ("dy-", "rektor"), ("cza-", "sem"), ("Pod-", "stawa"), ("Cza-", "su"),
     ("Al-", "bo"), ("Por-", "tugalia"), ("por-", "tugalski"), ("rozwią-", "zanie"), ("orga-", "nizacji"),
-    ("mo-", "że"), ("waż-", "na"), ("przelożo-", "ny"),
+    ("mo-", "że"), ("waż-", "na"), ("przelożo-", "ny"), ("Fran-", "cois"), ("Anni-", "bale"),
 ]
 ZLOZENIA = [
     ("przełożony-", "podwładny"), ("biało-", "czerwony"), ("polsko-", "niemiecki"), ("mniej-", "więcej"),
@@ -52,6 +54,23 @@ class Dywizy(unittest.TestCase):
             with self.subTest(word):
                 self.assertEqual(gotowe([wiersze("Tu " + left, right + " dalej.")]), f"Tu {word} dalej.")
                 self.assertEqual(gotowe(["Tu " + left, right + " dalej."]), f"Tu {word} dalej.")
+
+    def test_przeniesienie_ze_zgubionym_znakiem(self):
+        """Wyraz łączy się także wtedy, gdy całość ma jeszcze zgubiony polski znak, a części znaczą coś osobno."""
+        for left, right, word in (("nasta-", "pią", "nastąpią"), ("czysto-", "sci", "czystości"), ("gwał-", "townosć", "gwałtowność")):
+            with self.subTest(word):
+                self.assertEqual(gotowe([wiersze("Tu " + left, right + " dalej.")]), f"Tu {word} dalej.")
+
+    def test_przeniesiona_nazwa_w_wyroznieniu(self):
+        """Znak kroju albo cudzysłów przed nazwą nie zasłania tego, że stoi ona w środku zdania."""
+        for mark in ("„", ocr_kroj.ITALIC, "(" + ocr_kroj.ITALIC):
+            with self.subTest(mark):
+                page = "studium Bourgeois " + mark + "Po-" + ocr_text.BREAK + "ur mieux connaitre"
+                self.assertIn("Pour mieux", ocr_text.resolve_breaks(page, corrector.is_valid_any_case))
+
+    def test_korekta_pierwszego_wyrazu_akapitu(self):
+        """Akapit po akapicie bez kropki nie jest środkiem zdania, więc wielka litera nie oznacza nazwy."""
+        self.assertEqual(gotowe(["Projekt okładki: Marcin\n\nThumaczenie: Paweł"]), "Projekt okładki: Marcin\n\nTłumaczenie: Paweł")
 
     def test_lacznik_na_koncu_wiersza_pozostaje(self):
         for left, right in ZLOZENIA:
@@ -79,6 +98,23 @@ class Dywizy(unittest.TestCase):
         lines = ocr_uklad.format_cell_lines([(10, 5, "nowy pro-"), (50, 5, "ces i przełożony-"), (90, 5, "podwładny")])
         self.assertEqual(gotowe(["| A |\n| --- |\n| " + "<br/>".join(lines) + " |"]),
                          "| A |\n| --- |\n| nowy proces i przełożony-podwładny |")
+
+    def test_akapit_przerwany_przed_nazwa_wlasna(self):
+        """Dalszy ciąg zdania na nowej stronie może zaczynać się wielką literą lub cudzysłowem."""
+        dlugi = "Akapit, który zajmuje kilka pełnych wierszy strony i kończy się dopiero na następnej. " * 2
+        for end, start in [("ocierała łzy,", "Agnieszka mówiła."), ("a gwiazda przyświeca", "Janowi Pawłowi."),
+                           ("słowa Łucji -", "„ludzie tego nie widzą”."), ("zatryumfuje moje", "Niepokalane Serce."),
+                           ("Kościoła w świetle", "III Tajemnicy Fatimskiej: ciężkie doświadczenia.")]:
+            with self.subTest(end):
+                self.assertEqual(engine.unwrap_cross_page_paragraphs([dlugi + end, start + "\n\nNowy."]),
+                                 [f"{dlugi}{end} {start}", "Nowy."])
+        for before, after in [("Ks. Jan Kowalski", "Nowy rozdział zaczyna się tutaj."), (dlugi + "koniec.", "Nowy akapit."),
+                              (dlugi + "bez kropki", "## Tytuł"), (dlugi + "bez kropki", "- Punkt listy"),
+                              (dlugi + "bez kropki", '<p class="center">Tytuł</p>'), ("- " + dlugi + "punkt", "Akapit."),
+                              (dlugi + "bez kropki", "1. Punkt"), (dlugi + "bez kropki", "TYTUŁ WERSALIKAMI"),
+                              (dlugi + "bez kropki", "III CZĘŚĆ"), (dlugi + "bez kropki", "III. Rozdział")]:
+            with self.subTest(before[-12:] + after):
+                self.assertEqual(engine.unwrap_cross_page_paragraphs([before, after]), [before, after])
 
     def test_dlugi_ciag_przerwanych_akapitow_nie_zbiera_sie_w_jednej_stronie(self):
         """Doklejanie całych stron do pierwszej dawało czas rosnący z kwadratem liczby stron."""
@@ -195,9 +231,82 @@ class Reguly(unittest.TestCase):
         self.bez_zmian("Mówił »tak« i wyszedł.", "Mówił «tak» i «nie» wyszedł.", "Pisał »tak« oraz »nie«.")
         self.assertEqual(gotowe(["Mówił « tak » i » nie « dodał."]), "Mówił «tak» i »nie« dodał.")
 
+    def test_cudzyslow_zamykajacy_po_otwartym(self):
+        """Model czyta „ poprawnie, ale ” podaje jako prosty znak. Dwa takie znaki to nie para."""
+        for text, expected in [
+            ('mowa w „Sekrecie", są nieprzyjaciółmi „Sekretu", i to', 'mowa w „Sekrecie”, są nieprzyjaciółmi „Sekretu”, i to'),
+            ('la Salette"(„Ostatnie lata"), wyd.', 'la Salette” („Ostatnie lata”), wyd.'),
+            ('" Zawsze w planach Boskiej Opatrzności honor swej Matki "', '„Zawsze w planach Boskiej Opatrzności honor swej Matki”'),
+            ('„Biada wam!"... Dzisiaj "znak" czasu', '„Biada wam!”... Dzisiaj „znak” czasu'),
+            ('to "pierwsze" i "drugie" pismo', 'to „pierwsze” i „drugie” pismo')]:
+            self.assertEqual(ocr_reguly.heuristic_cleanup_markdown(text)[0], expected)
+
+    def test_drugi_cudzyslow_w_tym_samym_miejscu(self):
+        text = 'różańca w sposób następujący: najpierw, odmówisz jedno „Ojcze nasz" i'
+        self.assertEqual(ocr_uklad._insert_opening_quote_at_rel_x(text, text.index("Ojcze") / len(text)), (text, False))
+
     def test_cale_i_wymiary(self):
         self.bez_zmian('Ekran 5" i 7" w sklepie.')
         self.assertEqual(gotowe(['Hasło "Rok 1984" oraz „Rok 1985" wraca.']), "Hasło „Rok 1984” oraz „Rok 1985” wraca.")
+
+    def test_pomylki_kroju_szeryfowego(self):
+        """Pomyłki modelu, które powtarzają się w każdej książce drukowanej krojem z szeryfami."""
+        for text, expected in [
+            ("Fragment [..] pominięty (..) i urwany..", "Fragment [...] pominięty (...) i urwany..."),
+            ("Zwykły wielokropek... i kropka.", "Zwykły wielokropek... i kropka."),
+            ("UKŁAD NABOŻEńSTWA i ŚWIęTEGO", "UKŁAD NABOŻEŃSTWA i ŚWIĘTEGO"),
+            ("Wedhug nich dziehu shużby najdhużej thumaczenie", "Według nich dziełu służby najdłużej tłumaczenie"),
+            ("W I 11 części oraz II1 części i 1II tajemnicy", "W III części oraz III części i III tajemnicy"),
+            ("Pawłowi 1 I dedykował, a Leona XI1I nie", "Pawłowi II dedykował, a Leona XIII nie"),
+            ("Tabela 1 I kwartał, model X1, rakieta V1, I 11 lipca", "Tabela 1 I kwartał, model X1, rakieta V1, I 11 lipca"),
+            ("Wrzesień I I I roku i obląkanq ksiqżętami Boskq", "Wrzesień III roku i obłąkaną książętami Boską"),
+            ("Kanonik Annibale di Francia dzwonił", "Kanonik Annibale di Francia dzwonił"),
+            ("— Swój— odpowiedział niski głos. — Tak —odparła. Lata 1540– 1610 i Polska–Niemcy.", "— Swój — odpowiedział niski głos. — Tak — odparła. Lata 1540– 1610 i Polska–Niemcy."),
+            ("Zawiera sto takich wzmianek.Większość dotyczy wdów.", "Zawiera sto takich wzmianek. Większość dotyczy wdów."),
+            ("Plik Raport.Docx, moduł System.Text i www.Cechy.Krakowskie.pl/Zbiory.Dawne", "Plik Raport.Docx, moduł System.Text i www.Cechy.Krakowskie.pl/Zbiory.Dawne"),
+            ("Okazało się, ze pod dywanami, ze słomy", "Okazało się, że pod dywanami, ze słomy"),
+            ("przeznaczone wyłączniedla Papieża, ukazałasię", "przeznaczone wyłącznie dla Papieża, ukazała się"),
+            ("Pliki ../dane oraz 5..7 i a...b", "Pliki ../dane oraz 5..7 i a...b"),
+            ("Punkt 1 i 11 lipca, I tak dalej, I wojna", "Punkt 1 i 11 lipca, I tak dalej, I wojna"),
+            ("Jan Paweł II 11 maja 1982 roku", "Jan Paweł II 11 maja 1982 roku"),
+            ('Czy to „sprawa fatimskiego"? Tak, „ze «swoją mocą»".', "Czy to „sprawa fatimskiego”? Tak, „ze «swoją mocą»”."),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(gotowe([text]), expected)
+
+    def test_maly_wyraz_wielka_litera(self):
+        """Wielka litera w środku zdania oznacza nazwę, chyba że wyraz z polskim znakiem powtarza się w książce."""
+        self.assertEqual(gotowe(["To jest ciało i krew. Oto ciało. Ofiaruję Ci Cialo i Krew, pisał Ranke."]),
+                         "To jest ciało i krew. Oto ciało. Ofiaruję Ci Ciało i Krew, pisał Ranke.")
+
+    def test_nazwisko_nie_zmienia_sie_w_inne_imie(self):
+        """Imię o innych literach (Amette → Anettę) to inna osoba. Zgubiony polski znak albo imię znane z książki można poprawić."""
+        self.bez_zmian("Tak mówił kardynał Amette, arcybiskup Paryża.")
+        self.assertEqual(gotowe(["W tej ziemi Sabaudii i Delfmatu pozwoliła usłyszeć."]), "W tej ziemi Sabaudii i Delfinatu pozwoliła usłyszeć.")
+        self.assertEqual(gotowe(["Szli do pani Swietochowskiej i pana Adarna. Pani zna Adama i Adama."]),
+                         "Szli do pani Świętochowskiej i pana Adama. Pani zna Adama i Adama.")
+
+    def test_zgubiona_pierwsza_litera(self):
+        """Wyblakły brzeg strony gubi pierwszą literę wiersza. Uzupełnia się ją tylko, gdy możliwość jest jedna."""
+        for text, expected in [
+            ("Wszystko akwitnie w ajpiękniejszej ciszy.", "Wszystko zakwitnie w najpiękniejszej ciszy."),
+            ("Wielkie ycie w apomnieniu.", "Wielkie ycie w apomnieniu."), ("Oratio intelligentes videntes.", "Oratio intelligentes videntes."),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(gotowe([text]), expected)
+
+    def test_krotki_wyraz_wersalikami(self):
+        """Skrótów nie wolno poprawiać. Wyraz w tytule z samych wersalików lub znany z książki to nie skrót."""
+        for text, expected in [
+            ("## UKLAD NABOŻEŃSTWA", "## UKŁAD NABOŻEŃSTWA"),
+            ("## UKLAD NABOŻEńSTWA", "## UKŁAD NABOŻEŃSTWA"),
+            ("Paweł II i Paweł VI. Podpisał JAN PAWEL II.", "Paweł II i Paweł VI. Podpisał JAN PAWEŁ II."),
+            ("Podpisał JAN PAWEL II.", "Podpisał JAN PAWEL II."),
+            ("Normy UKLAD dotyczą KRUS i NIOSH.", "Normy UKLAD dotyczą KRUS i NIOSH."),
+            ("Obraz Najsw. Panny", "Obraz Najśw. Panny"),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(gotowe([text]), expected)
 
     def test_przypadkowy_dywiz(self):
         self.assertEqual(gotowe(["To natomiast-jest i tak-nie."]), "To natomiast jest i tak-nie.")
@@ -213,6 +322,8 @@ class Reguly(unittest.TestCase):
     def test_tytuly_obcojezyczne(self):
         self.bez_zmian("Zob. The History of Work and the Management.", "Dzieło Das Kapital und die Arbeit.",
                        "Tak pisał Ranke w 1824 r.", "Książka Histoire de l’état et la gestion des affaires.")
+        # Sąsiadem jest wyraz, którego nie zna słownik i nie da się go poprawić, więc oba są obce.
+        self.bez_zmian("W literaturze używa się określenia water retention, a także innych.")
         self.assertEqual(gotowe(["Mieszkał we Wroclawiu, pracowal w fabryce."]), "Mieszkał we Wrocławiu, pracował w fabryce.")
 
 
