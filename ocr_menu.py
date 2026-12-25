@@ -3,7 +3,7 @@ import os
 import shutil
 import sys
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -255,9 +255,12 @@ class Job:
     last: int = 1
     notes: str = "bottom"
     correction: str = "both"
+    remove: list = field(default_factory=list)
 
     def command(self):
         cmd = ["--footnotes", self.notes]
+        # Zapis ze znakiem równości dopuszcza tekst zaczynający się od myślnika.
+        cmd.extend(f"--remove-text={text}" for text in self.remove)
         if self.correction in ("off", "rules"):
             cmd.append("--no-dict")
         if self.correction in ("off", "dict"):
@@ -287,6 +290,29 @@ def pages(ui, job):
         first = ui.number("Pierwsza strona", job.first)
         last = ui.number("Ostatnia strona", max(first, job.last), first)
         job.first, job.last = first, last
+
+
+def repeated_text(ui, current):
+    ui.title("Usuń powtarzany tekst")
+    ui.hint("Wpisz lub wklej tekst, który powtarza się na stronach, np. adres internetowy albo tytuł "
+            "u góry strony. Kilka tekstów rozdziel znakiem |. Drobne pomyłki OCR nie przeszkadzają.")
+    print()
+    ui.hint("Adres internetowy znika z każdego miejsca. Inny tekst znika, gdy stoi osobno "
+            "albo zaczyna lub kończy wiele stron. W zdaniach pozostaje.")
+    if current:
+        print()
+        ui.hint("[0] Nie usuwaj niczego")
+    ui.footer(" | ".join(current) or "Nie usuwaj niczego")
+    while True:
+        answer = ui.ask("Tekst do usunięcia")
+        if not answer:
+            return current
+        if answer == "0":
+            return []
+        texts = [text.strip() for text in answer.split("|") if text.strip()]
+        if texts and all(any(c.isalnum() for c in text) for text in texts):
+            return texts
+        ui.hint("Tekst musi zawierać litery lub cyfry.", "33")
 
 
 def gpu_name(devices, index):
@@ -326,7 +352,8 @@ def settings(ui, job, root, devices):
             if job.mode != "cpu":
                 fields.append(("gpu", f"Karta GPU {job.gpu}", gpu_name(devices, job.gpu)))
         fields.extend([("notes", "Przypisy", label(NOTES, job.notes)),
-                       ("correction", "Korekta", label(CORRECTIONS, job.correction))])
+                       ("correction", "Korekta", label(CORRECTIONS, job.correction)),
+                       ("remove", "Usuń tekst", " | ".join(job.remove) or "Nic")])
         for number, (_, title, value) in enumerate(fields, 1):
             ui.row(number, title, value)
         print()
@@ -365,6 +392,8 @@ def settings(ui, job, root, devices):
                 job.notes = ui.pick("Gdzie umieścić przypisy?", NOTES, job.notes)
             elif field == "correction":
                 job.correction = ui.pick("Jak poprawić tekst?", CORRECTIONS, job.correction)
+            elif field == "remove":
+                job.remove = repeated_text(ui, job.remove)
         except Back:
             continue
 

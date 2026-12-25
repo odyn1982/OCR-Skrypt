@@ -805,6 +805,22 @@ def vl_page(model, image, cache, out_dir):
     return "\n\n".join(chunks), assets
 
 
+def remove_phrases(pages, phrases, corrector, first_page=None):
+    """Usuń wskazane teksty i wypisz, gdzie ich nie było. Bez numerów stron dla gotowego pliku MD."""
+    pages, counts = ocr_text.remove_repeated(pages, phrases, corrector.is_valid_any_case if corrector else None)
+    for phrase, found in zip(phrases, counts):
+        if not any(found):
+            print(f"[UWAGA] Nie znaleziono tekstu „{phrase}”. Sprawdź pisownię w wyniku OCR.")
+        elif first_page is None:
+            print(f"[USUNIĘTO] „{phrase}”, liczba miejsc: {sum(found)}")
+        else:
+            missing = [str(n) for n, count in enumerate(found, first_page) if not count]
+            more = " i dalsze" if len(missing) > 20 else ""
+            print(f"[USUNIĘTO] „{phrase}” na {len(found) - len(missing)} z {len(found)} stron."
+                  + (f" Nie znaleziono na stronach: {', '.join(missing[:20])}{more}" if missing else ""))
+    return pages
+
+
 def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True):
     valid = corrector.is_valid_any_case if corrector else None
     pages = [ocr_text.resolve_breaks(page, valid) for page in pages]
@@ -831,9 +847,10 @@ def finalize(pages, target, corrector, heuristics, mode, title, author, root, me
 def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                 start_page: int = 1, end_page: int | None = None, title=None, author="",
                 use_dict=True, footnotes_mode="bottom", use_heuristics=True, gpu_index=None,
-                model_revision="default", refresh=False):
+                model_revision="default", refresh=False, remove=()):
     import numpy as np
     import pypdfium2 as pdfium
+    ocr_text.check_phrases(remove)
     input_pdf, output_md = Path(input_pdf), Path(output_md)
     cache_base = check_paths(input_pdf, output_md)
     if threads < 1:
@@ -913,6 +930,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
     corrector = load_polish_corrector(Path(__file__).parent) if use_dict else None
     if use_dict and corrector is None:
         raise RuntimeError("Brak słownika. Pobierz słowniki lub użyj --no-dict.")
+    pages = remove_phrases(pages, remove, corrector, start_page)
     result = finalize(pages, output_md, corrector, use_heuristics, footnotes_mode,
                       title or input_pdf.stem, author, output_md.parent)
     if review:
@@ -922,14 +940,16 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
 
 
 def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristics=True,
-                          title=None, author="", use_dict=True, output=None):
+                          title=None, author="", use_dict=True, output=None, remove=()):
+    ocr_text.check_phrases(remove)
     corrector = load_polish_corrector(Path(__file__).parent) if use_dict else None
     if use_dict and corrector is None:
         raise RuntimeError("Brak polskiego słownika. Użyj --no-dict albo pobierz słowniki.")
     suffix = "_popr_koniec" if footnotes_mode == "end" else "_popr"
     target = check_paths(input_md, output or input_md.with_name(input_md.stem + suffix + ".md"))
     raw = input_md.read_text(encoding="utf-8-sig")
-    return finalize([raw], target, corrector, use_heuristics, footnotes_mode,
+    pages = remove_phrases([raw], remove, corrector)
+    return finalize(pages, target, corrector, use_heuristics, footnotes_mode,
                     title or input_md.stem, author, input_md.parent, merge=False)
 
 
@@ -949,6 +969,8 @@ def main():
     parser.add_argument("--gpu-index", type=int)
     parser.add_argument("--model-revision", default="default", help="Zmień po ręcznej zmianie wag modelu")
     parser.add_argument("--refresh", action="store_true", help="Wykonaj ponownie odczyt stron")
+    parser.add_argument("--remove-text", action="append", default=[], metavar="TEKST",
+                        help="Usuń tekst powtarzany na stronach, np. adres. Opcję można podać kilka razy")
     parser.add_argument("--no-dict", action="store_true")
     parser.add_argument("--no-heuristics", action="store_true")
     parser.add_argument("--title")
@@ -962,7 +984,7 @@ def main():
             return 2
     else:
         options = dict(footnotes_mode=args.footnotes, use_heuristics=not args.no_heuristics,
-                       title=args.title, author=args.author, use_dict=not args.no_dict)
+                       title=args.title, author=args.author, use_dict=not args.no_dict, remove=args.remove_text)
         if args.fix_file:
             run_fix_existing_file(args.fix_file, output=args.output, **options)
         else:

@@ -10,6 +10,8 @@ Program dla Windows przekształca skan książki w PDF w pliki Markdown, HTML do
 
 Wybierz test jednej strony, całą książkę, zakres stron lub korektę Markdownu. Na ekranie podsumowania wpisz numer ustawienia, aby je zmienić. **Enter** zatwierdza zaznaczoną opcję, a na podsumowaniu uruchamia zadanie. **W** wraca o krok, **Q** zamyka menu. Możesz także przeciągnąć plik MD na dowolny skrypt START, aby przejść do korekty.
 
+Pozycja **Usuń tekst** kasuje dopisek, który powtarza się na stronach skanu, np. adres internetowy lub pieczątkę. Wystarczy go wpisać, drobne pomyłki OCR nie przeszkadzają.
+
 ![Menu START z wyborem funkcji](docs/menu-v21/START-1.png)
 
 [Podgląd ustawień przed uruchomieniem](docs/menu-v21/START-2.png) · [Skróty klawiszowe](docs/WYDANIE-v21.md)

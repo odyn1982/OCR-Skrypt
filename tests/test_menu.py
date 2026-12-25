@@ -84,6 +84,18 @@ class StartMenu(unittest.TestCase):
             self.assertEqual((kind, mode, index), ("tools", None, None))
             self.assertEqual(cmd, ["--footnotes", "bottom", "--no-heuristics", "--fix-file", self.md])
 
+    def test_remove_repeated_text(self):
+        url = "http://przyklad.pl/DobreKsiazki"
+        # Bez kart: 1 plik, 2 strona, 3 tryb, 4 przypisy, 5 korekta, 6 usuwany tekst.
+        _, _, _, cmd = self.plan("", "6", "***", f"{url} | - Autor -", "")
+        self.assertEqual(cmd[2:4], [f"--remove-text={url}", "--remove-text=- Autor -"])
+        self.assertIn("Usuń tekst", self.out.getvalue())
+        # Wróć zachowuje poprzednią wartość, zero ją czyści.
+        self.assertIn(f"--remove-text={url}", self.plan("", "6", url, "6", "w", "")[-1])
+        self.assertFalse([x for x in self.plan("", "6", url, "6", "0", "")[-1] if "remove" in str(x)])
+        fix = self.plan("4", "4", url, "")[-1]
+        self.assertEqual(fix, ["--footnotes", "bottom", f"--remove-text={url}", "--fix-file", self.md])
+
     def test_program_files_are_not_books(self):
         """README programu nie może zostać wybrany do korekty bez pytania."""
         for name in ("README.md", "readme.MD"):

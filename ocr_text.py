@@ -1,6 +1,7 @@
 """Praca na edytowalnych fragmentach i rozdzielenie not od treści."""
 import html
 import re
+import unicodedata
 
 FENCE = re.compile(r'^ {0,3}([~' + chr(96) + r']{3,})')
 PROTECTED = re.compile(
@@ -361,3 +362,171 @@ def remove_running_heads(pages):
                 known = any(name(h[0].lstrip('#')) == title for h in HEADING.finditer(before))
                 drop.update(run if known else run[1:])
     return [parts[i][2] if i in drop else page for i, page in enumerate(pages)]
+
+
+# Litery, które OCR najczęściej myli. Porównanie pomija też wielkość liter, znaki diakrytyczne i odstępy.
+LOOKALIKE = str.maketrans('ł1i0', 'lllo')
+WEB = re.compile(r'(?i:https?:|www\.|@)|\w{2}\.[a-z]{2,4}(?:/|$)')
+TOKEN = re.compile(r'<[^>]*>|[^\s<' + BREAK + r']+')
+NUMBER_ONLY = re.compile(r'[\W_]*(?:\d{1,4}[\W_]*)?')
+
+
+def _letters(text):
+    plain = unicodedata.normalize('NFD', text.casefold())
+    return ''.join(c for c in plain if c.isalnum()).translate(LOOKALIKE)
+
+
+def _distance(a, b, limit):
+    """Liczba różnych liter albo None, gdy przekracza limit lub różnią się cyfry."""
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > limit or re.findall('[2-9]', a) != re.findall('[2-9]', b):
+        return None
+    row = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, right in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (left != right))
+        if min(row) > limit:
+            return None
+    return row[-1] if row[-1] <= limit else None
+
+
+def _find_phrase(text, phrase):
+    """Miejsca, w których stoi szukany tekst. Każde to lista zakresów, bo mogą go dzielić znaczniki HTML."""
+    target = [word for word in map(_letters, phrase.split()) if word]
+    whole, web = ''.join(target), WEB.search(phrase)
+    limit = len(whole) // 8 if web else sum(len(word) // 6 for word in target)
+
+    def cost(words):
+        joined = _distance(''.join(words), whole, limit if web else 0)
+        if joined is not None or web or len(words) != len(target):
+            return joined
+        # Krótkie wyrazy muszą się zgadzać, inaczej „Rozdział II” uchodziłby za „Rozdział I”.
+        parts = [_distance(a, b, len(b) // 6) for a, b in zip(words, target)]
+        return None if None in parts else sum(parts)
+
+    tokens = [(m.span(), '' if m[0].startswith('<') and m[0].endswith('>') else _letters(m[0]))
+              for m in TOKEN.finditer(text)]
+    candidates = []
+    for i, (_, first) in enumerate(tokens):
+        words = []
+        for j in range(i, len(tokens) if first else i):
+            if not tokens[j][1]:
+                continue
+            words.append(tokens[j][1])
+            size = sum(map(len, words))
+            if size > len(whole) + limit:
+                break
+            if size >= len(whole) - limit and (value := cost(words)) is not None:
+                candidates.append((value, j - i, i, j))
+    rows = re.finditer(r'(?is)<tr\b.*?</tr>', text) if web else ()
+    hits = [hit for row in rows for hit in _split_in_cells(text, row.span(), whole, limit)]
+    used = {k for hit in hits for a, b in hit for k, ((start, end), _) in enumerate(tokens) if a < end and start < b}
+    for _, _, i, j in sorted(candidates):
+        if used.isdisjoint(range(i, j + 1)):
+            used.update(range(i, j + 1))
+            runs = []
+            for k in range(i, j + 1):
+                (start, end), _ = tokens[k]
+                if text[start] == '<' and text[end - 1] == '>':
+                    runs.append(None)
+                elif runs and runs[-1]:
+                    runs[-1] = runs[-1][0], end
+                else:
+                    runs.append((start, end))
+            hits.append([run for run in runs if run])
+    return sorted(hits)
+
+
+def _split_in_cells(text, span, whole, limit):
+    """Adres przecięty granicą kolumn: osobny wiersz w jednej komórce i dalszy ciąg w następnej."""
+    cells = [[(m.span(), _letters(m[0])) for m in re.compile(r'[^<>]*[^<>\s]').finditer(text, *cell.span(1))
+              if text[m.start() - 1] == '>' and len(_letters(m[0])) > 2]
+             for cell in re.compile(r'(?is)<t[dh]\b[^>]*(>.*?)</t[dh]>').finditer(text, *span)]
+    for left, right in zip(cells, cells[1:]):
+        # Przecięte litery model czyta gorzej, za to każda część musi pasować do swojej połowy adresu.
+        pairs = [(da + db, first, second) for first, a in left for second, b in right
+                 if abs(len(a + b) - len(whole)) <= len(whole) // 4
+                 and _distance(a, whole, limit) is None and _distance(b, whole, limit) is None
+                 for cut in range(1, len(whole))
+                 if (da := _distance(a, whole[:cut], (len(a) + 2) // 3)) is not None
+                 and (db := _distance(b, whole[cut:], (len(b) + 2) // 3)) is not None]
+        if pairs:
+            yield list(min(pairs)[1:])
+
+
+def _cut(text, hits):
+    for start, end in sorted((run for hit in hits for run in hit), reverse=True):
+        left, right = text[:start], text[end:]
+        spaced = left[-1:] in (' ', '\n', '\t', BREAK) and right[:1] in (' ', '\n', '\t', BREAK)
+        newline = left[-1:] == right[:1] == '\n'
+        left, right = left.rstrip(' \n\t' + BREAK), right.lstrip(' \n\t' + BREAK)
+        if spaced and left and right:
+            text = left + '\n' + right if newline else join_word(left, right)
+        else:
+            if re.search(r'<t[dh]\b[^>]*>$', left):
+                right = re.sub(r'^<br\s*/?>', '', right)
+            elif re.match(r'<(?:br|/t[dh])\b', right):
+                left = re.sub(r'<br\s*/?>$', '', left)
+            text = left + right
+    return text
+
+
+def _blank(block):
+    """Blok bez treści: puste znaczniki albo sam numer strony. Tabele, kreski i ilustracje zostają."""
+    if re.search(r'(?i)<(?:img|t\w+|hr|svg)\b|!\[|^\|', block):
+        return False
+    return bool(NUMBER_ONLY.fullmatch(re.sub(r'<[^>]*>', '', block)))
+
+
+def check_phrases(phrases):
+    for phrase in phrases:
+        if not _letters(phrase):
+            raise ValueError(f"Tekst do usunięcia musi zawierać litery lub cyfry. Podano „{phrase}”.")
+
+
+def remove_repeated(pages, phrases, valid=None):
+    """
+    Usuń wskazane teksty, które powtarzają się na stronach. Adres internetowy znika z każdego miejsca.
+    Inny tekst może być też treścią zdania, dlatego znika jako osobny wiersz (także z numerem strony)
+    albo gdy zaczyna lub kończy co najmniej trzy strony. Zwraca strony i dla każdego tekstu
+    liczbę usuniętych miejsc na kolejnych stronach.
+    """
+    check_phrases(phrases)
+    pages, counts = list(pages), []
+    for phrase in phrases:
+        web, places, starts, ends = WEB.search(phrase), [], 0, 0
+        for page in pages:
+            blocks = [block for block in re.split(r'\n\s*\n', page.strip()) if block]
+            found = [[(hit, not _letters(block[:hit[0][0]]), not _letters(block[hit[-1][1]:]))
+                      for hit in _find_phrase(block, phrase)] for block in blocks]
+            starts += bool(found) and any(first for _, first, _ in found[0])
+            ends += bool(found) and any(last for _, _, last in found[-1])
+            places.append((blocks, found))
+        counts.append([0] * len(pages))
+        for index, (blocks, found) in enumerate(places):
+            kept, joint = [], False
+            for number, (block, hits) in enumerate(zip(blocks, found)):
+                chosen = [(hit, first, last) for hit, first, last in hits
+                          if web or _blank(_cut(block, [hit]))
+                          or first and number == 0 and starts >= 3 or last and number == len(blocks) - 1 and ends >= 3]
+                counts[-1][index] += len(chosen)
+                text = _cut(block, [hit for hit, _, _ in chosen]) if chosen else block
+                joint = joint or any(first for _, first, _ in chosen)
+                if chosen and _blank(text):
+                    joint = True
+                    continue
+                # Tekst stojący w poprzek zdania rozdzielił je na dwa akapity.
+                whole = continue_paragraph(kept[-1], text, valid) if joint and kept else None
+                if whole:
+                    kept[-1] = whole[0]
+                else:
+                    kept.append(text)
+                joint = any(last for _, _, last in chosen)
+            # Kreska nad notami, z których nic nie zostało, traci sens.
+            if kept and kept != blocks and re.fullmatch(SEP, kept[-1], flags=re.I):
+                kept.pop()
+            if counts[-1][index]:
+                pages[index] = '\n\n'.join(kept)
+    return pages, counts

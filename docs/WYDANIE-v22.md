@@ -1,6 +1,15 @@
-## OCR-Skrypt v22 · naprawy po audycie
+## OCR-Skrypt v22 · naprawy po audycie i usuwanie powtarzanego tekstu
 
 Wydanie usuwa błędy opisane w [audycie v21](https://github.com/odyn1982/OCR-Skrypt/blob/v22/docs/audyt-v21/RAPORT.md). **Książki odczytane w v21 warto przeczytać ponownie z PDF**, ponieważ część utraconych liter i kolejność szpalt są zapisane już w surowych stronach. Program sam pominie stary folder `v19` w katalogu roboczym.
+
+### Nowość: usuwanie powtarzanego tekstu
+
+Pozycja **Usuń tekst** na ekranie podsumowania (w wierszu poleceń `--remove-text`) kasuje dopisek powtarzany na stronach, np. adres internetowy lub pieczątkę.
+
+- Dopasowanie pomija wielkość liter, odstępy, znaki diakrytyczne i drobne pomyłki OCR.
+- Adres internetowy znika z każdego miejsca. Inny tekst znika, gdy stoi osobno albo zaczyna lub kończy co najmniej trzy strony, a w zdaniach pozostaje.
+- Akapit przerwany dopiskiem łączy się z powrotem, także między stronami.
+- Program podaje, na ilu stronach tekst usunięto i na których go nie znalazł. Zmiana usuwanego tekstu nie wymaga ponownego odczytu.
 
 ### Odczyt strony
 
@@ -29,8 +38,12 @@ Wydanie usuwa błędy opisane w [audycie v21](https://github.com/odyn1982/OCR-Sk
 
 ### Testy
 
-Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 106 testów automatycznych. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
+Na Linuksie z Pythonem 3.11 i 3.12 przeszło 96 prób regresji oraz 130 testów automatycznych. Dwa testy wymagają Windows. Trzy kolejne używają prawdziwego modelu PaddleOCR na CPU i przeszły osobno, na Pythonie 3.12. Żadna z 18 prób z audytu nie wykazuje już błędu. EPUBCheck nie zgłosił uwag do przykładowej publikacji.
 
 Testy na Windows, także z prawdziwym modelem, wykonuje GitHub Actions. Wydanie powstaje dopiero po ich zaliczeniu.
 
-Nie sprawdzono trybów Turbo i VL na karcie graficznej ani skanów prawdziwych książek. Strony próbne zostały wygenerowane.
+Usuwanie tekstu sprawdzono na skanie prawdziwej książki (74 strony, tryb CPU) z adresem internetowym na 69 stronach. Adres zniknął z każdej z nich, a pozostałe litery się nie zmieniły.
+
+Na tym samym skanie program przeoczył kreskę nad przypisami na 8 z 19 stron, na których ona jest. Przypisy z tych stron pozostały w tekście. Kolorowa okładka z rysami została odczytana jako tabela.
+
+Nie sprawdzono trybów Turbo i VL na karcie graficznej.

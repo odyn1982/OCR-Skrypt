@@ -34,10 +34,31 @@ Przykłady obsługi menu START
   okno wyboru. Przy długiej liście N pokazuje dalsze pliki, P poprzednie.
   Okno wymaga modułu Tkinter. Bez niego wklej ścieżkę do pliku.
 - Numer ustawienia zależy od funkcji. Przed startem możesz wybrać plik,
-  stronę lub zakres, tryb OCR, kartę NVIDIA, układ przypisów i korektę.
+  stronę lub zakres, tryb OCR, kartę NVIDIA, układ przypisów, korektę
+  i tekst do usunięcia.
   Położenie plików wynikowych widać w podsumowaniu.
 - Menu korzysta z kolorów terminala. Aby je wyłączyć, ustaw NO_COLOR=1.
   Kolory są opcjonalne. Znak › wskazuje domyślny wybór.
+
+Usuwanie powtarzanego tekstu
+
+Skany miewają na każdej stronie ten sam dopisek, np. adres internetowy
+albo pieczątkę. Aby się go pozbyć, na ekranie podsumowania wybierz numer
+przy „Usuń tekst”, wpisz lub wklej dopisek i naciśnij Enter. Kilka tekstów
+rozdziel znakiem |. Wpisanie 0 wyłącza usuwanie.
+
+- Wielkość liter, odstępy, polskie znaki i drobne pomyłki OCR nie mają
+  znaczenia. Najlepiej skopiuj tekst z wyniku testu jednej strony.
+- Adres internetowy znika z każdego miejsca, także ze środka akapitu.
+- Inny tekst, np. tytuł u góry strony, znika, gdy stoi osobno (również
+  z numerem strony) albo zaczyna lub kończy co najmniej trzy strony.
+  W zdaniach pozostaje, bo może należeć do treści książki.
+- Zdanie przerwane dopiskiem program łączy z powrotem w jeden akapit.
+- Po zakończeniu zobaczysz, na ilu stronach tekst usunięto i na których
+  go nie znaleziono. Te strony porównaj ze skanem.
+- Książki już odczytanej nie trzeba czytać ponownie. Uruchom to samo
+  zadanie jeszcze raz z podanym tekstem. Usuwanie działa też w korekcie
+  pliku MD, ale tam program nie zna granic stron.
 
 Przejście z wcześniejszych wersji
 
@@ -106,8 +127,10 @@ python ocr_silnik.py --run "Książka.pdf" --start 2 --end 5 -o "Wynik.md"
 python ocr_silnik.py --run "Książka.pdf" --mode turbo --gpu-index 0
 python ocr_silnik.py --fix-file "Tekst.md" --footnotes end --title "Tytuł" --author "Autor"
 python ocr_silnik.py --fix-file "Tekst.md" --no-dict --no-heuristics
+python ocr_silnik.py --run "Książka.pdf" --remove-text "http://adres.pl/strona"
 python ocr_silnik.py --help
 
+Opcję --remove-text można podać kilka razy.
 --refresh wymusza odczyt. Po ręcznej podmianie wag zmień wartość
 --model-revision, np. --model-revision moje-wagi-2. BAT nadaje ją
 według identyfikatora instalacji. Kody wyjścia inne niż 0 oznaczają
