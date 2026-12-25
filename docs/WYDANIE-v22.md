@@ -1,5 +1,7 @@
 ## OCR-Skrypt v22 · formatowanie jak w druku, naprawy po audycie i usuwanie powtarzanego tekstu
 
+Pobierz **OCR-Skrypt-v22.zip**, rozpakuj cały pakiet w nowym folderze i przeciągnij PDF na `START_OCR_AUTO.bat`. Wymagany jest Windows i Python 3.11 lub 3.12, zalecany 3.12 x64. Przy aktualizacji zachowaj katalogi robocze i dopisz swoje hasła do nowego `slownik_pl/wlasny_slownik.txt`.
+
 Wydanie usuwa błędy opisane w [audycie v21](https://github.com/odyn1982/OCR-Skrypt/blob/v22/docs/audyt-v21/RAPORT.md). **Książki odczytane w v21 warto przeczytać ponownie z PDF**, ponieważ część utraconych liter i kolejność szpalt są zapisane już w surowych stronach. Program sam pominie stary folder `v19` w katalogu roboczym.
 
 ### Nowość: formatowanie jak w druku
