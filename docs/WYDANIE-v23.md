@@ -12,6 +12,10 @@ Pobierz **OCR-Skrypt-v23.zip** z sekcji plików wydania i rozpakuj cały katalog
 - EPUB rozwiązuje odsyłacze między rozdziałami i odrzuca błędne cele. Przy korekcie do innego katalogu zachowaj utworzony obok Markdownu folder `ocr-images`.
 - Po powrocie do menu klawiszem W wskazany plik odpowiada zapamiętanemu zadaniu. Przerwanie wyboru końcem wejścia zwraca kod 130.
 
+## Testy
+
+Na Windows z Pythonem 3.11 i 3.12 zaliczono po 103 porównania regresji i 298 testów algorytmicznych. Trzy testy modelu CPU są wykonywane osobno. Kompilację programu dla Windows sprawdzono również na plikach PDF i MD z polskimi znakami w nazwach. Dwa przykładowe pliki EPUB przeszły EPUBCheck 5.4.0 bez błędów i ostrzeżeń.
+
 ## Przejście z wcześniejszej wersji
 
 **Pierwsze przetwarzanie PDF w v23 wymaga nowego odczytu.** Zmieniono format danych stron na 24. Poprzednie katalogi robocze pozostają na dysku. Zachowaj je zwłaszcza dla Markdownu z ilustracjami. Program domyślnie odrzuca render przekraczający 24 miliony pikseli. Limit dotyczy także dodatkowego odczytu szczegółów.

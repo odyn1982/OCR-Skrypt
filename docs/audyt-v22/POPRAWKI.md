@@ -43,7 +43,22 @@ python -B -X utf8 -m unittest discover -s tests -p "test_model.py" -v
 
 ## Weryfikacja i granice
 
-W Windows 10 na Pythonie 3.12.10 wszystkie 103 porównania regresji były zgodne przy wydłużeniu limitu testów BAT z 10 do 300 sekund. Domyślna próba lokalna przerwała się po 10 sekundach na POBIERZ_SLOWNIKI.bat. Asercje i limity w repozytorium pozostają bez zmian. Osobno przeszło 14 testów z test_audyt.py, w tym 48 przypadków przerwania zapisu.
+W Windows 10 na Pythonie 3.12.10 wszystkie 103 porównania regresji były zgodne przy wydłużeniu limitu testów BAT z 10 do 300 sekund. Domyślna próba lokalna przerwała się po 10 sekundach na POBIERZ_SLOWNIKI.bat. Do tej próby nie zmieniono asercji. Domyślne limity BAT w repozytorium pozostają bez zmian. Osobno przeszło 14 testów z test_audyt.py, w tym 48 przypadków przerwania zapisu.
+
+### Przebiegi kontrolne
+
+| Środowisko | Przebieg i wynik |
+|---|---|
+| Pierwszy kandydat [1853605](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52942059499) | Na obu wersjach Pythona 103/103 zgodne. Dziewięć nieudanych asercji unittest ujawniło zbyt wczesne akceptowanie dywizu przez słownik, problem indeksu jednostki i interpunkcji oraz błędny wzorzec kursywy w teście. [Rzeczywisty model CPU](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52942059499/job/163910459182) zaliczył smoke i 3/3 testów. |
+| Poprawiony kod [cea38f1](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52943479385), Windows [3.11](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52943479385/job/163915195783) i [3.12](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52943479385/job/163915195849) | Na każdym interpreterze 103/103 zgodne przy domyślnych limitach. Spośród 301 wykrytych testów 298 zakończonych sukcesem, 3 pominięte w tym środowisku i wykonywane w [osobnym zadaniu z modelem](https://github.com/odyn1982/OCR-Skrypt/actions/runs/52943479385/job/163915195526). Na 3.12 dodatkowo kompilacja EXE i testy startu. |
+| Lokalne powtórki Windows 10 | Pierwszy lokalny zestaw algorytmiczny miał oprócz dziewięciu niezgodności cztery przekroczenia czasu poleceń BAT. Po korektach przeszło 46/46 testów przypisów, dywizów, numerów stron i składu. Dwa testy integracji BAT obejmujące cztery uruchomienia przeszły przy limicie 300 s. Pełne powtórzenie z domyślnymi limitami przeprowadzono w GitHub Actions. |
+| EPUBCheck 5.4.0, JRE 21 | 2/2 bez błędów i ostrzeżeń. Próbka z tests/epub_fixture.py zawiera ilustrację, tabelę z SVG i przypis końcowy. Próbka anchors.md z audytu ma odsyłacz do innego rozdziału. Wcześniejszy błąd RSC-012 nie wystąpił. |
+
+Korekta po pierwszym uruchomieniu przywróciła pierwszeństwo rekonstrukcji nazw i polskich znaków przed ogólną regułą łącznika. Wykładnik jednostki zostaje indeksem górnym poza pulą odsyłaczy. Test obejmuje również przypadek, w którym numer noty jest taki sam jak wykładnik. W próbie liczby pisanej kursywą sprawdzana jest wynikowa składnia Markdown.
+
+Publikacja na GitHubie wymaga ponownego zaliczenia obu zadań regresji i zadania modelowego oraz testu EXE z rozpakowanego ZIP. Wersja źródłowa jest oznaczona tagiem [v23](https://github.com/odyn1982/OCR-Skrypt/releases/tag/v23).
+
+### Kompilacja i ograniczenia
 
 Na Windows x64 kompilator .NET Framework zbudował program uruchamiający. Próby numeru wersji, otwarcia menu dla PDF i MD oraz anulowania z zachowaniem źródeł przeszły. Program EXE uruchamia skrypty w paczce i wymaga Pythona. Repozytorium zawiera kod źródłowy, plik wykonywalny powstaje podczas wydania.
 
