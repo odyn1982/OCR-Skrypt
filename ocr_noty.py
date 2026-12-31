@@ -64,7 +64,9 @@ def _number_notes(notes, refs):
 
 def _settle_page(body, numbers):
     """Zamień znaki w indeksie górnym na odsyłacze. Pęknięte litery i cudzysłowy zostaw bez zmian."""
-    marks = [m for m in MARKED.finditer(body) if not unit_power(body, m.start(), m[1])]
+    # Zachowaj indeks górny jednostki poza zbiorem kandydatów na odsyłacze.
+    body = MARKED.sub(lambda m: f"<sup>{m[1]}</sup>" if unit_power(body, m.start(), m[1]) else m[0], body)
+    marks = list(MARKED.finditer(body))
     plain = MARKED.sub(lambda m: m[1], body)
     values = [int(m[1]) if m[1].isdigit() else None for m in marks]
     chosen, rest = {}, []

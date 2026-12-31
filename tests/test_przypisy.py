@@ -116,6 +116,13 @@ class Numeracja(unittest.TestCase):
         # Bez noty na stronie znak i tak jest indeksem górnym, np. m².
         self.sprawdz([strona("Pole ma 5 m{2}.")], ["Pole ma 5 m<sup>2</sup>."])
 
+    def test_jednostka_i_odsylacz_do_drugiej_noty(self):
+        done = self.sprawdz([strona("Pole ma 5 m{2}. Zobacz opis2.", "2|Nota.")],
+                            ["Pole ma 5 m<sup>2</sup>. Zobacz opis2."], ["2"])
+        linked, count = ocr_text.link_notes(done)
+        self.assertEqual(count, 1)
+        self.assertIn('5 m<sup>2</sup>. Zobacz opis<a class="fn-ref"', linked[0])
+
     def test_nieodczytany_znak_wynika_z_noty(self):
         self.sprawdz([strona('objawienia{"}. Dalej{}!', "1|Biskup.")], ["objawienia<sup>1</sup>. Dalej!"], ["1"])
         self.sprawdz([strona("Cusmano{} i di Francia{5}.", "4|Raz.", "5|Dwa.")],

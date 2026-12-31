@@ -135,8 +135,6 @@ def resolve_breaks(text, valid=None):
             return hyphenated
         if prefix.lower() == "mikro" and known(suffix):
             return whole
-        if known(hyphenated) and not known(whole):
-            return hyphenated
         # Przymiotniki złożone (społeczno-ekonomiczny) słownik zna też w postaci sklejonej.
         compound = prefix.lower().endswith('o') and len(prefix) >= 4 and len(suffix) >= 5
         if known(whole) and not (compound and len(prefix) > 4 and len(suffix) > 5 and known(suffix)):
@@ -147,7 +145,7 @@ def resolve_breaks(text, valid=None):
         name = prefix[0].isupper() and suffix.islower() and re.search(r'[\w,] [\ue010-\ue018„(]*\Z', text[:match.start()])
         if not compound and (name or _one_mark_short(whole, known)):
             return whole
-        if known(prefix) and known(suffix):
+        if known(hyphenated) or (known(prefix) and known(suffix)):
             return hyphenated
         adjective = not valid or any(known(prefix[:-1] + end) for end in 'yi')
         return hyphenated if compound and adjective else whole
@@ -229,6 +227,9 @@ def inject(body, number, uid, reserved=()):
         if matches:
             match = matches[0]
             prefix = match[0][:-len(number)].rstrip() if "digits" in match.groupdict() else ""
+            # Wyjątek OCR: przecinek po końcowym wielokropku i cudzysłowie przed samym numerem.
+            if prefix == "," and not body[match.end():].strip() and re.search(r'(?:\.\.\.|…)["”»]$', body[:match.start()]):
+                prefix = ""
             return body[:match.start()] + prefix + ref + body[match.end():], True
     return body, False
 

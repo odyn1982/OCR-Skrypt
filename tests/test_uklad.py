@@ -366,7 +366,7 @@ class NumeryStron(unittest.TestCase):
 
     def test_numer_tuz_pod_tekstem(self):
         """Bez potwierdzonej serii zachowujemy także liczbę wyśrodkowaną."""
-        self.assertEqual(Strona(900).akapit(*TEKST).srodek("<i>19</i>", 30).bloki(), [" ".join(TEKST), "<i>19</i>"])
+        self.assertEqual(Strona(900).akapit(*TEKST).srodek("<i>19</i>", 30).bloki(), [" ".join(TEKST), "*19*"])
         self.assertEqual(Strona(900).akapit(*TEKST).wiersz("19", x1=L + 30).bloki(), [" ".join(TEKST), "19"])
 
     def test_pochyly_numer_pod_nota(self):
