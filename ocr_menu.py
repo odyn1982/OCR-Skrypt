@@ -408,7 +408,8 @@ def prepare(profile, path, root, engine):
     jobs = {}
     devices, info = [], None
     while True:
-        hint = "Wybrany plik  ·  " + given.name if given else "Możesz też przeciągnąć plik PDF lub MD na skrypt START."
+        selected = jobs[default].source if default in jobs else given
+        hint = "Wybrany plik  ·  " + selected.name if selected else "Możesz też przeciągnąć plik PDF lub MD na skrypt START."
         default = ui.pick("Co chcesz zrobić?", ACTIONS, default, step="1 / 2", hint=hint, back=False)
         pdf = default != "fix"
         try:

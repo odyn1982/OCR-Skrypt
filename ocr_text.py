@@ -50,6 +50,32 @@ def lines(text):
                 in_table = False
 
 
+def mask_code(md):
+    """Ukryj wiersze kodu aż do zakończenia składu, także przed parserem not."""
+    prefix = "\ue030"
+    while prefix in md:
+        prefix += "\ue030"
+    saved, out = {}, []
+    for line, normal in lines(md):
+        if normal:
+            out.append(line)
+        else:
+            token = f"{prefix}{len(saved)}\ue031"
+            saved[token] = line.rstrip("\n")
+            out.append(token + ("\n" if line.endswith("\n") else ""))
+
+    def restore(text):
+        seen = []
+        def original(match):
+            seen.append(match[0])
+            return saved[match[0]]
+        text = re.sub(prefix + r"\d+\ue031", original, text)
+        if seen != list(saved):
+            raise ValueError("Nie zachowano wszystkich wierszy kodu. Przerwano zapis.")
+        return text
+    return "".join(out), restore
+
+
 def transform(md, edit):
     """Zachowuje podziały wierszy, składnię Markdown, zawartość kodu oraz krój pisma."""
     out, block = [], []
@@ -104,6 +130,12 @@ def resolve_breaks(text, valid=None):
         prefix, suffix = match.groups()
         whole, hyphenated = prefix + suffix, prefix + '-' + suffix
         if prefix[-1].isdigit() or (suffix[0].isupper() and not whole.isupper()):
+            return hyphenated
+        if hyphenated.lower() == "ping-pong":
+            return hyphenated
+        if prefix.lower() == "mikro" and known(suffix):
+            return whole
+        if known(hyphenated) and not known(whole):
             return hyphenated
         # Przymiotniki złożone (społeczno-ekonomiczny) słownik zna też w postaci sklejonej.
         compound = prefix.lower().endswith('o') and len(prefix) >= 4 and len(suffix) >= 5
@@ -166,6 +198,12 @@ def note_link(uid, number):
     return f'<a class="fn-ref" id="fnref-{uid}" href="#fn-{uid}"><sup>{number}</sup></a>'
 
 
+def unit_power(body, start, number):
+    """Wykładnik po wartości i jednostce nie jest miejscem na przypis."""
+    return str(number) in {"2", "3"} and bool(re.search(
+        r"(?i)\d[\s\u00a0]*(?:[kcdmnµμ]?m|mm|ft|in|yd)\s*$", ocr_kroj.bare(body[:start])))
+
+
 def inject(body, number, uid, reserved=()):
     if not number:
         return body, False
@@ -173,7 +211,7 @@ def inject(body, number, uid, reserved=()):
     n = re.escape(number)
     tail = r"""(?=[.,;:!?\)\]\s"'”»]|$)"""
     candidates = [rf'<sup>\s*{n}\s*</sup>', rf'(?<=[^\W\d_][^\W\d_][^\W\d_]){n}' + tail,
-                  r"""(?<=["”»'\)\]])[,.]?\s*""" + n + tail]
+                  r"""(?<=["”»'\)\]])[,.]?\s*""" + rf"(?P<digits>{n})" + tail]
     if len(number) == 2 and number.startswith("1") and number[1] not in reserved:
         # Rozstrzygnij pomyłkę l/I przed opcją brakującej jedynki.
         candidates += [r'(?<=[^\W\d_][^\W\d_][^\W\d_])[lI]' + number[1] + tail,
@@ -182,9 +220,16 @@ def inject(body, number, uid, reserved=()):
     protected = [m.span() for m in LINK.finditer(body)]
     protected += [m.span() for m in PROTECTED.finditer(body) if not m[0].lower().startswith(('<sup>', '</sup>'))]
     for pattern in candidates:
-        for m in re.finditer(pattern, body):
-            if not any(a <= m.start() < b for a,b in protected):
-                return body[:m.start()] + ref + body[m.end():], True
+        matches = [m for m in re.finditer(pattern, body)
+                   if not any(a <= m.start() < b for a, b in protected)
+                   and not unit_power(body, m.start(), number)]
+        if len(matches) > 1:
+            print(f"[UWAGA] Niejednoznaczny odsyłacz {number}. Sprawdź położenie przypisu.")
+            return body, False
+        if matches:
+            match = matches[0]
+            prefix = match[0][:-len(number)].rstrip() if "digits" in match.groupdict() else ""
+            return body[:match.start()] + prefix + ref + body[match.end():], True
     return body, False
 
 
@@ -355,7 +400,7 @@ def remove_running_heads(pages):
         title = head.lstrip('#').strip()
         numbered = re.fullmatch(r'(\d{1,3})\s+(\D+)|(\D+?)\s+(\d{1,3})', title)
         # „Zadanie 1”, „Zadanie 2” na kolejnych stronach to nagłówki, nie numery stron.
-        if numbered and not re.match(r'(?i)(?:rozdz|część|zadani|ćwicz|lekcj|temat|tabel|rys|punkt|etap|dzień)', title):
+        if numbered and not re.match(r'(?i)(?:tom\b|zeszyt\b|moduł\b|rozdz|część|zadani|ćwicz|lekcj|temat|tabel|rys|punkt|etap|dzień)', title):
             return name(numbered[2] or numbered[3]), int(numbered[1] or numbered[4]) - index
         return name(title), None
 
@@ -365,7 +410,14 @@ def remove_running_heads(pages):
         if text and head.startswith('### '):
             places.setdefault(identity(head, index), []).append(index)
     drop = set()
-    for (title, _), found in places.items():
+    for (title, offset), found in places.items():
+        # Jedna rosnąca seria może numerować rozdziały. Niezależnym potwierdzeniem
+        # paginacji jest drugi, naprzemienny tytuł z tą samą numeracją.
+        if offset is not None and not any(
+                other != title and delta == offset and len(indices) >= 3
+                and min(found) < max(indices) and min(indices) < max(found)
+                for (other, delta), indices in places.items()):
+            continue
         if len(found) < 3:
             continue
         if len(found) * 2 >= len(pages):
@@ -417,7 +469,7 @@ def remove_page_numbers(pages):
 LOOKALIKE = str.maketrans('ł1i0', 'lllo')
 WEB = re.compile(r'(?i:https?:|www\.|@)|\w{2}\.[a-z]{2,4}(?:/|$)')
 TOKEN = re.compile(r'<[^>]*>|[^\s<' + BREAK + r']+')
-NUMBER_ONLY = re.compile(r'[\W_]*(?:\d{1,4}[\W_]*)?')
+NUMBER_ONLY = re.compile(r'[\W_]*(\d{1,3})[\W_]*')
 
 
 def _letters(text):
@@ -523,10 +575,28 @@ def _cut(text, hits):
 
 
 def _blank(block):
-    """Blok bez treści: puste znaczniki albo sam numer strony. Tabele, kreski i ilustracje zostają."""
+    """Blok bez treści. Zachowaj liczby, tabele, kreski i ilustracje."""
     if re.search(r'(?i)<(?:img|t\w+|hr|svg)\b|!\[|^\|', block):
         return False
-    return bool(NUMBER_ONLY.fullmatch(re.sub(r'<[^>]*>', '', block)))
+    return not any(c.isalnum() for c in re.sub(r'<[^>]*>', '', block))
+
+
+def _numbered_stamps(places):
+    """Dopisek z paginą wymaga drugiej zgodnej strony i śladu podziału typograficznego."""
+    groups = {}
+    for i, (blocks, found) in enumerate(places):
+        for j, hits in enumerate(found):
+            if j not in (0, len(blocks) - 1) or len(hits) != 1:
+                continue
+            block = blocks[j]
+            rest = _cut(block, [hits[0][0]])
+            number = NUMBER_ONLY.fullmatch(rest)
+            if number and not rest.endswith("."):
+                groups.setdefault(int(number[1]) - i, []).append(
+                    (i, j, bool(re.search(r'^#{1,6}\s|[—–]', block))))
+    return {(i, j) for group in groups.values()
+            if len({x[0] for x in group}) >= 2 and any(x[2] for x in group)
+            for i, j, _ in group}
 
 
 def check_phrases(phrases):
@@ -549,21 +619,24 @@ def remove_repeated(pages, phrases, valid=None):
         for page in pages:
             blocks = [block for block in re.split(r'\n\s*\n', page.strip()) if block]
             found = [[(hit, not _letters(block[:hit[0][0]]), not _letters(block[hit[-1][1]:]))
-                      for hit in _find_phrase(block, phrase)] for block in blocks]
+                      for hit in _find_phrase(block, phrase)
+                      if not any(m.start() < hit[-1][1] and hit[0][0] < m.end()
+                                 for m in REVIEW.finditer(block))] for block in blocks]
             starts += bool(found) and any(first for _, first, _ in found[0])
             ends += bool(found) and any(last for _, _, last in found[-1])
             places.append((blocks, found))
+        numbered = _numbered_stamps(places)
         counts.append([0] * len(pages))
         for index, (blocks, found) in enumerate(places):
             kept, joint = [], False
             for number, (block, hits) in enumerate(zip(blocks, found)):
                 chosen = [(hit, first, last) for hit, first, last in hits
-                          if web or _blank(_cut(block, [hit]))
+                          if web or (index, number) in numbered or _blank(_cut(block, [hit]))
                           or first and number == 0 and starts >= 3 or last and number == len(blocks) - 1 and ends >= 3]
                 counts[-1][index] += len(chosen)
                 text = _cut(block, [hit for hit, _, _ in chosen]) if chosen else block
                 joint = joint or any(first for _, first, _ in chosen)
-                if chosen and _blank(text):
+                if chosen and ((index, number) in numbered or _blank(text)):
                     joint = True
                     continue
                 # Tekst stojący w poprzek zdania rozdzielił je na dwa akapity.

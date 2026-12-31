@@ -47,19 +47,28 @@ def has_visible_content(gray):
 
     height, width = gray.shape
     margin = max(4, round(0.03 * min(height, width)))
-    bw = (gray[margin:height - margin, margin:width - margin] < 180).astype(np.uint8)
-    if not bw.size:
+    crop = gray[margin:height - margin, margin:width - margin]
+    if not crop.size:
         return False
-    h, w = bw.shape
-    _, _, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    sizes = []
-    for x, y, cw, ch, _area in stats[1:]:
-        on_side = (x == 0 or x + cw == w) and cw <= 0.06 * width
-        on_top = (y == 0 or y + ch == h) and ch <= 0.06 * height
-        if not (on_side or on_top):
-            sizes.append(max(cw, ch))
-    # Jeden wiekszy ksztalt (ponad 3,5 mm) albo kilka wielkosci liter.
-    return any(v >= 0.012 * height for v in sizes) or sum(v >= 0.003 * height for v in sizes) >= 5
+
+    def visible(bw):
+        h, w = bw.shape
+        _, _, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
+        sizes = []
+        for x, y, cw, ch, _area in stats[1:]:
+            on_side = (x == 0 or x + cw == w) and cw <= 0.06 * width
+            on_top = (y == 0 or y + ch == h) and ch <= 0.06 * height
+            if not (on_side or on_top):
+                sizes.append(max(cw, ch))
+        # Jeden wiekszy ksztalt (ponad 3,5 mm) albo kilka wielkosci liter.
+        return any(v >= 0.012 * height for v in sizes) or sum(v >= 0.003 * height for v in sizes) >= 5
+
+    if visible((crop < 180).astype(np.uint8)):
+        return True
+    # Jasny druk na jasnym papierze. Druga maska ma te same filtry pyłu i brzegów.
+    size = 2 * max(3, round(.012 * min(crop.shape))) + 1
+    local = cv2.blur(crop, (size, size))
+    return visible((cv2.subtract(local, crop) >= 24).astype(np.uint8))
 
 
 def grid_angle(img):

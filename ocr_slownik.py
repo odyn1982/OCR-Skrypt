@@ -436,8 +436,9 @@ class PolishOCRCorrector:
         chyba że długi wyraz różni się wyłącznie polskimi znakami.
         """
         word = match[0]
-        if not word[0].isupper() or word.isupper() or not re.search(r"[\w,][ \t]*\n?[ \t]*\Z", match.string[:match.start()]):
+        if not word[0].isupper() or word.isupper():
             return False
+        inside = re.search(r"[\w,][ \t]*\n?[ \t]*\Z", match.string[:match.start()])
         if re.search("q(?!u)", word.lower()):
             return False
         if self._name_lookup(fixed):
@@ -445,6 +446,10 @@ class PolishOCRCorrector:
             # Zlewające się litery (Delfmatu → Delfinatu, Adarn → Adam) to dalej to samo imię.
             shape = [strip_diacritics(text).lower().replace("fm", "fin").replace("rn", "m") for text in (word, fixed)]
             return shape[0] != shape[1] and not self.corpus_counts.get(fixed.lower())
+        if not inside:
+            # Na początku zdania szczególnie ryzykowna jest zmiana końcówki nazwy (Ranke → Rankę).
+            return (word[:-1] == fixed[:-1] and word[-1] in "ae" and fixed[-1] in "ąę"
+                    and not self.corpus_counts.get(fixed.lower()))
         if strip_diacritics(word) == strip_diacritics(fixed) and self.corpus_counts.get(fixed.lower(), 0) > 1:
             # Ten sam wyraz stoi w książce z polskim znakiem (Cialo i Krew, a dalej ciało).
             return False

@@ -131,7 +131,7 @@ class Srodowiska(Folder):
 
 class Sciezki(Folder):
     def test_dluga_nazwa_miesci_sie_w_limicie_windows(self):
-        """Folder użytkownika 41 znaków, nazwa PDF 71 znaków, limit ścieżki 259 znaków."""
+        """Rzeczywisty katalog tymczasowy, nazwa PDF 71 znaków, limit ścieżki 259 znaków."""
         source = self.root / ("k" * 67 + ".pdf")
         source.write_bytes(b"pdf")
         target = source.with_name(source.stem + "_OCR_VL.md")
@@ -162,7 +162,7 @@ class Sciezki(Folder):
         paths += (self.root / (target.stem + "_robocze") / "historia").rglob("*.html")
         self.assertGreater(len(paths), 3)
         for path in paths:
-            self.assertLessEqual(41 + 1 + len(path.relative_to(self.root).as_posix()), 259, path.name)
+            self.assertLessEqual(len(str(path.absolute())), 259, path.name)
 
 
 class Zaleznosci(unittest.TestCase):

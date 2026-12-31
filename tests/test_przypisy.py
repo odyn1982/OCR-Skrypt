@@ -73,6 +73,12 @@ class Strona(unittest.TestCase):
             self.assertIn("<sup>3</sup> Nota", self.czytaj(f"{number} Nota pod kreską.", wide=True))
         self.assertNotIn("footnote", self.czytaj("Stopka książki", wide=True))
 
+    def test_brak_drugiego_wiersza_noty(self):
+        with unittest.mock.patch.object(engine, "read_missed", side_effect=[([], [(20, 100, 800, 120)]), ([], [])]):
+            result = self.czytaj("3 Nota pod kreską.")
+        self.assertEqual(result.count(engine.ocr_text.review_note(1)), 1)
+        self.assertIn("<sup>3</sup> Nota", result)
+
     def test_nota_porownana_z_drukiem_strony(self):
         """Najpierw mierzy się tekst strony, a potem noty tą samą miarą."""
         with unittest.mock.patch.object(engine.ocr_kroj, "style", side_effect=lambda im, items, results, book: (items, {})) as style:

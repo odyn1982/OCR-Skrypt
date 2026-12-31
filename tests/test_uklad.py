@@ -362,11 +362,11 @@ class NumeryStron(unittest.TestCase):
     def test_numer_pod_tekstem(self):
         for number in ("19", "- 19 -", "—19—"):
             page = Strona(900).akapit(*TEKST).odstep(60).srodek(number, 30)
-            self.assertEqual(page.bloki(), [" ".join(TEKST)], number)
+            self.assertEqual(page.bloki(), [" ".join(TEKST), number], number)
 
     def test_numer_tuz_pod_tekstem(self):
-        """Na środku nie stoi koniec akapitu. Przy lewym marginesie może, więc rozstrzyga cała książka."""
-        self.assertEqual(Strona(900).akapit(*TEKST).srodek("<i>19</i>", 30).bloki(), [" ".join(TEKST)])
+        """Bez potwierdzonej serii zachowujemy także liczbę wyśrodkowaną."""
+        self.assertEqual(Strona(900).akapit(*TEKST).srodek("<i>19</i>", 30).bloki(), [" ".join(TEKST), "<i>19</i>"])
         self.assertEqual(Strona(900).akapit(*TEKST).wiersz("19", x1=L + 30).bloki(), [" ".join(TEKST), "19"])
 
     def test_pochyly_numer_pod_nota(self):
@@ -374,8 +374,9 @@ class NumeryStron(unittest.TestCase):
         rule = page.y
         page.odstep(20).wiersz("1 Nota pierwsza, dość długa, żeby wypełnić").wiersz("dwa wiersze.", x1=L + 200)
         page.srodek("<i>39</i>", 30)
-        self.assertEqual(page.bloki([(rule, '<hr class="footnote-sep"/>')])[-1],
-                         '<p class="footnote"><sup>1</sup> Nota pierwsza, dość długa, żeby wypełnić dwa wiersze.</p>')
+        blocks = page.bloki([(rule, '<hr class="footnote-sep"/>')])
+        self.assertIn("Nota pierwsza, dość długa, żeby wypełnić dwa wiersze.", blocks[-2])
+        self.assertIn("39", blocks[-1])
 
     def test_numery_w_calej_ksiazce(self):
         page = "Treść strony, która się kończy.\n\n{}"

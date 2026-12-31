@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 import base64
 import hashlib
 import html
+import posixpath
 import re
 import warnings
 import zipfile
@@ -110,7 +111,7 @@ def plain_title(text):
 def split_sections(md, title):
     entries, block, label, level = [], [], title, 1
     def flush():
-        content = ''.join(block).strip()
+        content = ''.join(block).strip("\n")
         if content:
             entries.append((level, label, content))
         block.clear()
@@ -122,6 +123,31 @@ def split_sections(md, title):
         block.append(line)
     flush()
     return entries or [(1, title, "(brak tekstu)")]
+
+
+def rendered_sections(body, title):
+    """Podziel jednokrotnie przetworzony HTML na granicach nagłówków najwyższego poziomu."""
+    # Zachowaj dokładną serializację, również encje, SVG i kwalifikatory EPUB.
+    stack, sections, start, level, label = [], [], 0, 1, title
+    for tag in re.finditer(r"<(/?)(\w+)\b[^>]*>", body):
+        closing, name = tag.groups()
+        if closing:
+            stack.pop()
+            continue
+        if not stack and name in {"h1", "h2", "h3"}:
+            previous = body[start:tag.start()].strip("\n")
+            if previous.strip():
+                sections.append((level, label, previous))
+            start, level = tag.start(), int(name[1])
+            heading = body[tag.end():body.index(f"</{name}>", tag.end())]
+            label = html.unescape(re.sub(r"<[^>]*>", "", LINK.sub("", heading))).strip() or title
+            label = label.replace("\xa0", " ")
+        if not tag[0].endswith("/>"):
+            stack.append(name)
+    last = body[start:].strip("\n")
+    if last.strip():
+        sections.append((level, label, last))
+    return sections or [(1, title, "<p>(brak tekstu)</p>")]
 
 
 def navigation(sections):
@@ -152,22 +178,29 @@ def navigation(sections):
 IMAGE_SRC = re.compile(r'(<img\b[^>]*?\bsrc=")([^"]+)(")', re.I)
 
 
-def images(content, root, archive=None, items=None, known=None):
-    """Kopiuj tylko obrazy z drzewa źródłowego, bez odwołań sieciowych."""
+def local_image(root, url):
+    """Walidacja wspólna dla eksportu i kopiowania do katalogu wynikowego."""
     from PIL import Image
     root = Path(root).resolve()
+    src = unquote(urlsplit(html.unescape(url)).path)
+    if src.startswith(("/", "\\")) or ":" in src:
+        raise ValueError("Ilustracja musi mieć względną ścieżkę lokalną.")
+    path = (root / src).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"Brak lokalnej ilustracji lub poza katalogiem dokumentu: {src}")
+    with Image.open(path) as image:
+        kind = image.format
+        image.verify()
+    if kind not in {"PNG", "JPEG", "GIF", "WEBP"}:
+        raise ValueError(f"Nieobsługiwany format ilustracji {kind}")
+    return kind, path.read_bytes()
+
+
+def images(content, root, archive=None, items=None, known=None):
+    """Kopiuj tylko obrazy z drzewa źródłowego, bez odwołań sieciowych."""
     mime = {"PNG": "image/png", "JPEG": "image/jpeg", "GIF": "image/gif", "WEBP": "image/webp"}
     def convert(match):
-        src = unquote(urlsplit(html.unescape(match[2])).path)
-        path = (root / src).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
-            raise ValueError(f"Brak lokalnej ilustracji lub poza katalogiem dokumentu: {src}")
-        with Image.open(path) as image:
-            kind = image.format
-            image.verify()
-        if kind not in mime:
-            raise ValueError(f"Nieobsługiwany format ilustracji {kind}")
-        data = path.read_bytes()
+        kind, data = local_image(root, match[2])
         if archive is None:
             url = f"data:{mime[kind]};base64," + base64.b64encode(data).decode("ascii")
         else:
@@ -191,11 +224,25 @@ def validate(path):
         for item in manifest:
             if "OEBPS/" + item.get("href") not in z.namelist():
                 raise ValueError(f"Brak zasobu EPUB {item.get('href')}")
-        targets = {file: {a.get("id") for a in doc.iter() if a.get("id")} for file, doc in docs.items()}
+        resources = {item.get("id"): item.get("href") for item in manifest}
+        spine = [item.get("idref") for item in docs["OEBPS/content.opf"].findall(".//{*}itemref")]
+        if (len(resources) != len(manifest) or not spine or len(spine) != len(set(spine))
+                or any(not resources.get(ref, "").endswith(".xhtml") for ref in spine)):
+            raise ValueError("Niespójna kolejność czytania EPUB")
+        targets = {}
+        for file, doc in docs.items():
+            ids = [a.get("id") for a in doc.iter() if a.get("id")]
+            if len(ids) != len(set(ids)):
+                raise ValueError(f"Powtórzony identyfikator w {file}")
+            targets[file] = set(ids)
+        names = set(z.namelist())
         for name, doc in docs.items():
             for node in doc.iter():
-                url = node.get("href") or node.get("src") or ""
-                filename, _, anchor = url.partition("#")
-                if anchor.startswith(("fn-", "fnref-")) and anchor not in targets.get(
-                        "OEBPS/" + filename if filename else name, set()):
-                    raise ValueError(f"Brak celu odsyłacza {url}")
+                for url in filter(None, (node.get("href"), node.get("src"))):
+                    link = urlsplit(url)
+                    if link.scheme or link.netloc:
+                        continue
+                    target = posixpath.normpath(posixpath.join(
+                        posixpath.dirname(name), unquote(link.path))) if link.path else name
+                    if target not in names or (link.fragment and unquote(link.fragment) not in targets.get(target, set())):
+                        raise ValueError(f"Brak celu odsyłacza {url}")

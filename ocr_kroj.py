@@ -534,15 +534,19 @@ def tails(ink_page, text, span, base, size, peak):
 def resolve_tails(text, valid=None):
     """Przywróć „ą” i „ę” tam, gdzie widać ogonek, a słownik zna taki wyraz. Bez słownika nic się nie zmienia."""
     from itertools import combinations
+    import warnings
 
-    def known(word):
+    class BudgetReached(Exception):
+        pass
+
+    def known(word, lookup):
         """Wyraz ze słownika. Model mógł w nim zgubić jeszcze jeden polski znak, jeśli jest tylko jedna możliwość."""
         plain = word.replace("-\u00ad", "")
-        if valid(plain):
+        if lookup(plain):
             return word
         low, forms = word.lower(), set()
         for k, char in enumerate(low):
-            if char in PLAIN and valid(plain_form := (low[:k] + PLAIN[char] + low[k + 1:]).replace("-\u00ad", "")):
+            if char in PLAIN and lookup(plain_form := (low[:k] + PLAIN[char] + low[k + 1:]).replace("-\u00ad", "")):
                 forms.add((k, plain_form))
         if len(plain) > 3 and len(forms) == 1:
             k = forms.pop()[0]
@@ -554,12 +558,26 @@ def resolve_tails(text, valid=None):
         word, places = "".join(pieces), []
         for piece in pieces[:-1]:
             places.append((places[-1] if places else 0) + len(piece))
-        # Ślad pod literą bywa plamką, więc próbuje się też mniejszej liczby ogonków.
-        for count in range(len(places), 0, -1):
-            for chosen in combinations(places, count):
-                changed = "".join(TAILED.get(c, c) if k in chosen else c for k, c in enumerate(word))
-                if found := known(changed):
-                    return found
+        memo = {}
+
+        def lookup(form):
+            if form not in memo:
+                if len(memo) >= 2048:
+                    raise BudgetReached
+                memo[form] = valid(form)
+            return memo[form]
+
+        # Ślad pod literą bywa plamką. Ogranicz liczbę kombinacji i zapytań do słownika.
+        try:
+            if len(places) > 8 or len(word) > 128:
+                raise BudgetReached
+            for count in range(len(places), 0, -1):
+                for chosen in combinations(places, count):
+                    changed = "".join(TAILED.get(c, c) if k in chosen else c for k, c in enumerate(word))
+                    if found := known(changed, lookup):
+                        return found
+        except BudgetReached:
+            warnings.warn("Osiągnięto limit wariantów ogonków. Zachowano pierwotny wyraz.")
         return word
 
     if valid and TAIL in text:

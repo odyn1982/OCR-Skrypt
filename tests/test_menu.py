@@ -41,6 +41,15 @@ class StartMenu(unittest.TestCase):
                                "--threads", 8, "--start", 1, "--end", 1])
         self.assertIn("Uruchom test", self.out.getvalue())
 
+    def test_powrot_po_zmianie_pliku(self):
+        for action, path, extra in (("1", self.pdf, []), ("2", self.pdf, []),
+                                    ("3", self.pdf, ["2", "4"]), ("4", self.md, [])):
+            other = path.with_name("Drugi" + path.suffix)
+            other.touch()
+            cmd = self.plan(action, *extra, "1", str(other), "w", "", "", path=path)[-1]
+            self.assertIn(other, cmd)
+            self.assertIn("Wybrany plik  ·  " + other.name, self.out.getvalue())
+
     def test_hardware_defaults(self):
         for profile, cards, expected in [
             ("auto", self.cards, ("gpu", "vl", 1)),

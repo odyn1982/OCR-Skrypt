@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 import gc
+import hashlib
 import html
 import math
 import os
@@ -39,7 +40,7 @@ from ocr_obraz import (
 )
 from ocr_reguly import heuristic_cleanup_markdown, unwrap_cross_page_paragraphs
 from ocr_slownik import download_all_polish_dicts, load_polish_corrector
-from ocr_storage import Checkpoints, atomic, check_paths, digest, publication
+from ocr_storage import Checkpoints, atomic, check_paths, digest, key, preflight, publication
 from ocr_uklad import (
     assemble_page_markdown,
     drop_cut_column,
@@ -467,8 +468,8 @@ def save_printable_html(md_text: str, dst_html: Path, title: str, asset_root=Non
     dst_html.write_text(doc, encoding="utf-8")
 
 
-def build_valid_xhtml_doc(sec_title: str, sec_md: str) -> str:
-    body_xhtml = md_to_html_body(sec_md)
+def build_valid_xhtml_doc(sec_title: str, sec_md: str, *, rendered=False) -> str:
+    body_xhtml = sec_md if rendered else md_to_html_body(sec_md)
     xhtml_doc = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE html>\n'
@@ -485,7 +486,7 @@ def build_valid_xhtml_doc(sec_title: str, sec_md: str) -> str:
 
 
 def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "", asset_root=None) -> None:
-    sections = ocr_export.split_sections(md_text, title)
+    sections = ocr_export.rendered_sections(md_to_html_body(md_text), title)
     navigation, ncx_tree, toc_depth = ocr_export.navigation(sections)
     known_images = set()
 
@@ -554,32 +555,33 @@ def save_epub(md_text: str, dst_epub: Path, title: str, author: str = "", asset_
         ]
         spine_items = []
 
-        # Najpierw wygeneruj wszystkie sekcje XHTML w pamieci i zmapuj kotwice id="fn-..." / id="fnref-..."
+        # Mapa odsyłaczy całej publikacji, również ręcznych odnośników między rozdziałami.
         rendered_secs: list[tuple[int, str, str, str]] = []
         anchor_to_file: dict[str, str] = {}
         for idx, (_, sec_title, sec_md) in enumerate(sections, start=1):
             fname = f"sec_{idx:04d}.xhtml"
-            xhtml_doc = ocr_export.images(build_valid_xhtml_doc(sec_title, sec_md),
+            xhtml_doc = ocr_export.images(build_valid_xhtml_doc(sec_title, sec_md, rendered=True),
                                            asset_root or dst_epub.parent, zf, manifest_items, known_images)
             # Dodaj atrybuty EPUB 3 (noteref / footnote) dla czystego okna popup w Calibre / Kindle / Apple Books
             xhtml_doc = re.sub(r'(<a\s+class="fn-ref")(?![^>]*epub:type)', r'\1 epub:type="noteref"', xhtml_doc)
             xhtml_doc = re.sub(r'(<(?:aside|p)\s+class="footnote(?:-body)?")(?![^>]*epub:type)', r'\1 epub:type="footnote"', xhtml_doc)
-            for aid in re.findall(r'\bid="(fn(?:ref)?-\d+)"', xhtml_doc):
-                anchor_to_file[aid] = fname
+            for aid in re.findall(r'\sid="([^"]+)"', xhtml_doc):
+                name = html.unescape(aid)
+                if name in anchor_to_file:
+                    raise ValueError(f"Powtórzony identyfikator w książce: {name}")
+                anchor_to_file[name] = fname
             rendered_secs.append((idx, sec_title, fname, xhtml_doc))
 
-        # Przepisz lokalne href="#fn-X" / href="#fnref-X" na poprawne sciezki miedzy plikami .xhtml
         def _resolve_epub_href(m: re.Match, cur_fname: str) -> str:
-            aid = m.group(1)
-            target_file = anchor_to_file.get(aid)
+            target_file = anchor_to_file.get(unquote(html.unescape(m[1])))
             if target_file and target_file != cur_fname:
-                return f'href="{target_file}#{aid}"'
-            return m.group(0)
+                return f'href="{target_file}#{m[1]}"'
+            return m[0]
 
         for idx, sec_title, fname, xhtml_doc in rendered_secs:
             if anchor_to_file:
                 xhtml_doc = re.sub(
-                    r'href="#(fn(?:ref)?-\d+)"',
+                    r'(?<=\s)href="#([^"]+)"',
                     lambda m, cf=fname: _resolve_epub_href(m, cf),
                     xhtml_doc,
                 )
@@ -722,6 +724,13 @@ def load_ppocr_pipeline(device: str, threads: int):
 
 def render_page(doc, page_no, scale):
     with closing(doc[page_no - 1]) as page:
+        limit = int(os.getenv("OCR_MAX_PIXELS", "24000000"))
+        width, height = page.get_size()
+        if not all(math.isfinite(v) and v > 0 for v in (width, height, scale)):
+            raise ValueError(f"Strona {page_no}: nieprawidłowy rozmiar strony PDF.")
+        pixels = math.ceil(width * scale) * math.ceil(height * scale)
+        if pixels > limit:
+            raise ValueError(f"Strona {page_no}: raster {pixels} px przekracza limit OCR_MAX_PIXELS={limit}.")
         with closing(page.render(scale=scale)) as bitmap:
             return bitmap.to_pil().convert("RGB").copy()
 
@@ -804,7 +813,8 @@ def pp_page(doc, page_no, image, predict, book=None):
                 padded = cv2.copyMakeBorder(preprocess_for_ocr(crop), pad, pad, pad, pad,
                                              cv2.BORDER_CONSTANT, value=(255, 255, 255))
                 found = list(predict(padded) or [])
-                found += read_missed(padded, found, predict, page_no)[0]
+                extra_note, missed_note = read_missed(padded, found, predict, page_no)
+                found.extend(extra_note)
                 lines = restore_visual_opening_quotes(padded, ocr_kroj.opening_quotes(padded, extract_lines_with_boxes(found), found))
                 lines = [line for line in lines if line[0] is not None]
             else:
@@ -815,6 +825,9 @@ def pp_page(doc, page_no, image, predict, book=None):
                     and not (wide and first[:1].islower())):
                 continue
             if lines:
+                marker = ocr_text.review_note(page_no)
+                if missed_note and not any(b[1] == marker for b in blocks):
+                    blocks.append((fy - 1.0, marker))
                 zones.append((padded, lines, found, start, pad))
                 blocks.append((fy, '<hr class="footnote-sep"/>'))
                 masked[max(0, y - 2):, :] = 255
@@ -827,7 +840,9 @@ def pp_page(doc, page_no, image, predict, book=None):
     found = list(predict(body) or [])
     extra, unread = read_missed(body, found, predict, page_no)
     found += extra
-    blocks += [(float(y0), ocr_text.review_note(page_no)) for _, y0, _, _ in unread[:1]]
+    marker = ocr_text.review_note(page_no)
+    if unread and not any(b[1] == marker for b in blocks):
+        blocks.append((float(unread[0][1]), marker))
     boxes, cut = drop_cut_column(extract_lines_with_boxes(found), width)
     if cut:
         warnings.warn(f"Strona {page_no}: pominięto tekst sąsiedniej strony ucięty krawędzią skanu (wierszy: {cut}).")
@@ -837,8 +852,9 @@ def pp_page(doc, page_no, image, predict, book=None):
         if not boxes:
             warnings.warn(f"Strona {page_no}: nie rozpoznano części widocznej treści.")
             # Znacznik nalezy do tresci strony, wiec stoi przed kreska przypisow.
-            blocks.append((min((b[0] for b in blocks if "footnote-sep" in b[1]), default=height) - 1.0,
-                           ocr_text.review_note(page_no)))
+            if not any(b[1] == marker for b in blocks):
+                blocks.append((min((b[0] for b in blocks if "footnote-sep" in b[1]), default=height) - 1.0,
+                               marker))
     boxes = restore_visual_opening_quotes(body, ocr_kroj.opening_quotes(body, boxes, found))
     items, sizes = ocr_kroj.style(body, boxes, found, book)
     # Noty mierzymy po tekście strony, bo to on mówi, jak gruby jest zwykły druk.
@@ -899,7 +915,46 @@ def remove_phrases(pages, phrases, corrector, first_page=None):
     return pages
 
 
-def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True):
+def relocate_images(md, source, destination):
+    """Przenieś adresy ilustracji w MD, nie zmieniając istniejących zasobów."""
+    urls = [m[2] for m in ocr_export.IMAGE_SRC.finditer(md_to_html_body(md))]
+    if not urls:
+        return md
+    folder = destination / "ocr-images"
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.resolve() != destination.resolve() / folder.name:
+        raise ValueError("Katalog ilustracji wskazuje poza katalog wyniku.")
+    changes = {}
+    for url in dict.fromkeys(urls):
+        kind, data = ocr_export.local_image(source, url)
+        sha = hashlib.sha256(data).hexdigest()
+        target = folder / f"{sha}.{kind.lower()}"
+        if target.is_symlink():
+            raise ValueError(f"Niedozwolony cel ilustracji {target}")
+        try:
+            with target.open("xb") as stream:
+                stream.write(data)
+        except FileExistsError:
+            pass
+        if not target.is_file() or digest(target) != sha:
+            raise OSError(f"Niepoprawna kopia ilustracji {target}")
+        changes[html.unescape(url)] = target.relative_to(destination).as_posix()
+
+    def replace(match):
+        address = html.unescape(match[2])
+        return match[1] + changes.get(address, match[2])
+
+    # Obraz Markdown, definicja odnośnika, znacznik HTML.
+    pattern = (r"""(!\[[^\]\n]*\]\(\s*<?|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*<?|<img\b[^>]*?\bsrc\s*=\s*["']?)"""
+               r"""([^"'\n)>]+?)(?=>|["']|\s+["'(]|\)|[ \t]*$)""")
+    moved = re.sub(pattern, replace, md, flags=re.I | re.M)
+    actual = [m[2] for m in ocr_export.IMAGE_SRC.finditer(md_to_html_body(moved))]
+    if actual != [changes[html.unescape(url)] for url in urls]:
+        raise ValueError("Nie można bezpiecznie przenieść ilustracji. Zapisz MD obok źródła.")
+    return moved
+
+
+def finalize(pages, target, corrector, heuristics, mode, title, author, root, merge=True, restore_code=None):
     valid = corrector.is_valid_any_case if corrector else None
     pages, numbers = ocr_text.remove_page_numbers(pages) if merge else (pages, 0)
     if numbers:
@@ -924,6 +979,11 @@ def finalize(pages, target, corrector, heuristics, mode, title, author, root, me
     if heuristics:
         text, _ = heuristic_cleanup_markdown(text, valid)
     text = ocr_kroj.publish(text)
+    if not merge and target.parent.resolve() != Path(root).resolve():
+        text = relocate_images(text, root, target.parent)
+        root = target.parent
+    if restore_code:
+        text = restore_code(text)
     with publication(target) as staged:
         staged.write_text(text, encoding="utf-8")
         save_printable_html(text, staged.with_suffix(".html"), title, root)
@@ -950,6 +1010,7 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
         if start_page != 1 or last != len(doc):
             output_md = output_md.with_name(f"{output_md.stem}_str_{start_page}-{last}.md")
             check_paths(input_pdf, output_md)
+        preflight(output_md)
         device = "cpu" if mode == "cpu" else check_paddle_gpu(gpu_index)
         scale = {"vl": 2.5, "turbo": 3.2, "cpu": 3.0}[mode]
         settings = dict(mode=mode, device=device, lang="pl", scale=scale, detail=4.2,
@@ -960,14 +1021,21 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
         executed = 0
         start = time.monotonic()
         print(f"[PRACA] {cache.root} | {mode}, {device} | {settings['model']}")
-        ready = {} if refresh else {p: cache.read(p) for p in range(start_page, last + 1)}
-        pending = last - start_page + 1 - sum(raw is not None for raw in ready.values())
+        context = ""
+        ready = {} if refresh else {p: cache.record(p) for p in range(start_page, last + 1)}
+        pending = last - start_page + 1 - sum(entry is not None for entry in ready.values())
         for page_no in range(start_page, last + 1):
-            raw = ready.pop(page_no, None)
-            if raw is not None:
-                pages.append(raw)
-                print(f"[POMINIĘTO] {page_no}/{last}")
-                continue
+            entry = ready.pop(page_no, None)
+            if entry is not None:
+                if entry["context"] == context:
+                    pages.append(entry["raw"])
+                    if entry["print"]:
+                        book.extend(entry["print"])
+                        context = key([context, entry["print"]])
+                    print(f"[POMINIĘTO] {page_no}/{last}")
+                    continue
+                pending += 1
+            previous = len(book)
             if model is None:
                 if mode == "vl":
                     model = load_vl_pipeline(device)
@@ -998,10 +1066,14 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
                 note = ocr_text.review_note(page_no)
                 if not raw.strip() and has_visible_content(np.array(image.convert("L"))):
                     raw = note
-                state = "unread" if note in raw else "ok" if raw.strip() else "blank"
+                state = "unread" if ocr_text.REVIEW.search(raw) else "ok" if raw.strip() else "blank"
             # Stanu „unread” nie wznawiamy z cache, więc kolejne uruchomienie ponowi odczyt strony.
             # Nie ponawiaj z cache GPU stron odczytanych po awaryjnej zmianie urządzenia.
-            cache.write(page_no, raw, device, state if device == settings["device"] else "fallback", assets)
+            measures = [float(v) for v in book[previous:]]
+            cache.write(page_no, raw, device, state if device == settings["device"] else "fallback",
+                        assets, context, measures)
+            if measures:
+                context = key([context, measures])
             pages.append(raw)
             executed += 1
             if mode == "vl" or (device != "cpu" and executed % 20 == 0):
@@ -1022,8 +1094,11 @@ def run_ocr_job(input_pdf: Path, output_md: Path, mode: str, threads: int = 8,
     result = finalize(pages, output_md, corrector, use_heuristics, footnotes_mode,
                       title or input_pdf.stem, author, output_md.parent)
     if review:
-        print(f"[DO SPRAWDZENIA] Strony PDF z nieodczytaną treścią: {', '.join(map(str, review))}. "
-              "Miejsca oznaczono w tekście.")
+        expected = Counter(m[0] for page in pages for m in ocr_text.REVIEW.finditer(page))
+        written = Counter(ocr_text.REVIEW.findall(result.read_text(encoding="utf-8")))
+        message = ("Miejsca oznaczono w tekście." if expected and written == expected
+                   else "Brakuje oznaczeń w wyniku. Porównaj wymienione strony ze skanem.")
+        print(f"[DO SPRAWDZENIA] Strony PDF z nieodczytaną treścią: {', '.join(map(str, review))}. {message}")
     return result
 
 
@@ -1035,10 +1110,11 @@ def run_fix_existing_file(input_md: Path, footnotes_mode="bottom", use_heuristic
         raise RuntimeError("Brak polskiego słownika. Użyj --no-dict albo pobierz słowniki.")
     suffix = "_popr_koniec" if footnotes_mode == "end" else "_popr"
     target = check_paths(input_md, output or input_md.with_name(input_md.stem + suffix + ".md"))
-    raw = ocr_kroj.restore(input_md.read_text(encoding="utf-8-sig"))
-    pages = remove_phrases([raw], remove, corrector)
+    preflight(target)
+    raw, restore_code = ocr_text.mask_code(input_md.read_text(encoding="utf-8-sig"))
+    pages = remove_phrases([ocr_kroj.restore(raw)], remove, corrector)
     return finalize(pages, target, corrector, use_heuristics, footnotes_mode,
-                    title or input_md.stem, author, input_md.parent, merge=False)
+                    title or input_md.stem, author, input_md.parent, merge=False, restore_code=restore_code)
 
 
 def main():

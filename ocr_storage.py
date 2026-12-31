@@ -1,7 +1,9 @@
 """Izolacja książek, integralność punktów wznowienia i publikacja wyników."""
 import hashlib
 import json
+import math
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -12,7 +14,7 @@ from pathlib import Path
 
 # Format surowych stron. Zwiększ po każdej zmianie odczytu lub składu strony, inaczej wznowienie użyje
 # stron zapisanych starszym kodem. Korekta słownikiem i łączenie stron nie wymagają zmiany.
-SCHEMA = 23
+SCHEMA = 24
 
 
 def digest(path):
@@ -83,7 +85,8 @@ class Checkpoints:
     def page(self, number):
         return self.root / f"str_{number:04d}.json"
 
-    def read(self, number):
+    def record(self, number):
+        from ocr_text import REVIEW
         try:
             data = json.loads(self.page(number).read_bytes())
             checksum = data.pop("checksum")
@@ -93,55 +96,162 @@ class Checkpoints:
                 return None
             if (data["state"] == "ok") != bool(data["raw"].strip()):
                 return None
+            if REVIEW.search(data["raw"]) or not isinstance(data["context"], str):
+                return None
+            if not isinstance(data["print"], list) or not all(
+                    isinstance(v, (int, float)) and math.isfinite(v) for v in data["print"]):
+                return None
             for name, sha in data.get("assets", {}).items():
                 item = (self.root / name).resolve()
                 if not item.is_relative_to(self.root.resolve()) or digest(item) != sha:
                     return None
-            return data["raw"]
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return data
+        except (OSError, ValueError, OverflowError, KeyError, TypeError, AttributeError):
             return None
 
-    def write(self, number, raw, device, state, assets=None):
+    def read(self, number):
+        data = self.record(number)
+        return data["raw"] if data else None
+
+    def write(self, number, raw, device, state, assets=None, context="", measures=()):
         data = dict(page=number, raw=raw, state=state, device=device,
-                    job=key(self.identity), assets=assets or {})
+                    job=key(self.identity), assets=assets or {}, context=context, print=list(measures))
         data["checksum"] = key(data)
         atomic(self.page(number), json.dumps(data, ensure_ascii=False).encode())
 
 
+def _history(target):
+    return target.parent / (target.stem + "_robocze") / "historia"
+
+
+def preflight(target):
+    """Sprawdź też ścieżki drugiego zapisu, zanim rozpocznie się kosztowny OCR."""
+    if os.name == "nt":
+        candidates = [_history(target) / ("0" * 12) / "wynik.html",
+                      target.parent / ".ocr-12345678" / target.with_suffix(".epub").name]
+        if any(len(str(p.absolute()).encode("utf-16-le")) // 2 >= 260 for p in candidates):
+            raise ValueError("Za długa ścieżka robocza. Wybierz krótszą nazwę lub katalog wyjściowy.")
+
+
+@contextmanager
+def _exclusive(target):
+    lock = target.with_name("." + target.name + ".lock")
+    # Windows usuwa własną blokadę także po awaryjnym zakończeniu procesu.
+    temporary = getattr(os, "O_TEMPORARY", 0)
+    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | temporary, 0o600)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        if not temporary:
+            lock.unlink(missing_ok=True)
+
+
+def _current(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise OSError(f"Niedozwolony cel zapisu {path}")
+    return digest(path) if path.exists() else None
+
+
+def _backup(folder, dst):
+    return folder / ("wynik" + dst.suffix)
+
+
+def _recover(journal, finals, interrupted=False):
+    """Tylko trzy znane cele. Nie nadpisuj ręcznie zmienionych plików."""
+    if not journal.exists():
+        return
+    record = json.loads(journal.read_bytes())
+    plan = record["files"]
+    if (not re.fullmatch(r"[a-f0-9]{12}", record["folder"])
+            or set(plan) != {p.name for p in finals}):
+        raise OSError(f"Niespójny dziennik zapisu {journal}")
+    folder = journal.parent / record["folder"]
+    if folder.resolve().parent != journal.parent.resolve():
+        raise OSError(f"Nieprawidłowa ścieżka kopii {folder}")
+    now = {p.name: _current(p) for p in finals}
+    if not interrupted and all(now[p.name] == plan[p.name]["new"] for p in finals):
+        journal.unlink()
+        return
+    failed = []
+    for dst in reversed(finals):
+        entry = plan[dst.name]
+        old = entry["old"]
+        try:
+            if now[dst.name] == old:
+                continue
+            if now[dst.name] != entry["new"]:
+                raise OSError("Plik zmieniony poza programem")
+            if old is None:
+                dst.unlink()
+            else:
+                backup = _backup(folder, dst)
+                if _current(backup) != old:
+                    raise OSError("Błędna kopia")
+                with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as tmp:
+                    temp = Path(tmp.name)
+                try:
+                    shutil.copy2(backup, temp)
+                    if digest(temp) != old:
+                        raise OSError("Błąd kopiowania")
+                    os.replace(temp, dst)
+                finally:
+                    temp.unlink(missing_ok=True)
+            if _current(dst) != old:
+                raise OSError("Nie udało się przywrócić pliku")
+        except OSError as exc:
+            failed.append(f"{dst.name} ({exc})")
+    if failed:
+        raise OSError(f"Niepełne odzyskanie. Kopie w {folder}. " + ", ".join(failed))
+    journal.unlink()
+    print(f"[ODZYSKANO] Przywrócono poprzedni stan. Kopie w {folder}")
+
+
 @contextmanager
 def publication(target):
-    """Przygotuj trzy pliki obok celu. Zostaw kopie wcześniejszej wersji."""
+    """Przygotuj trzy pliki obok celu. Zatwierdzaj pod jedną blokadą z dziennikiem."""
     target = Path(target)
+    preflight(target)
     target.parent.mkdir(parents=True, exist_ok=True)
+    finals = [target, target.with_suffix(".html"), target.with_suffix(".epub")]
+    history = _history(target)
+    journal = history / "pending.json"
     with tempfile.TemporaryDirectory(prefix=".ocr-", dir=target.parent) as tmp:
         stage = Path(tmp) / target.name
         yield stage
-        finals = [target, target.with_suffix(".html"), target.with_suffix(".epub")]
         for dst in finals:
             if not (stage.parent / dst.name).is_file():
                 raise OSError(f"Niekompletny zestaw wyników. Brak {dst.name}")
-        lock = target.with_name("." + target.name + ".lock")
-        with lock.open("xb"):
-            pass
-        history = target.parent / (target.stem + "_robocze") / "historia" / uuid.uuid4().hex[:12]
-        replaced = []
-        try:
+        with _exclusive(target):
+            if history.resolve() != target.parent.resolve() / history.parent.name / history.name:
+                raise OSError(f"Niedozwolona ścieżka historii {history}")
+            _recover(journal, finals)
+            folder = history / uuid.uuid4().hex[:12]
+            folder.mkdir(parents=True)
+            plan = {}
             for dst in finals:
-                if dst.exists():
-                    history.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(dst, history / dst.name)
-            if history.exists():
-                print(f"[KOPIA] Poprzednie wydanie zachowano w {history}")
-            for dst in finals:
-                os.replace(stage.parent / dst.name, dst)
-                replaced.append(dst)
-        except BaseException:
-            for dst in reversed(replaced):
-                backup = history / dst.name
-                if backup.exists():
-                    os.replace(backup, dst)
-                else:
-                    dst.unlink(missing_ok=True)
-            raise
-        finally:
-            lock.unlink(missing_ok=True)
+                old = _current(dst)
+                if old is not None:
+                    copy = _backup(folder, dst)
+                    shutil.copy2(dst, copy)
+                    if digest(copy) != old:
+                        raise OSError(f"Błędna kopia {dst.name}")
+                plan[dst.name] = dict(old=old, new=digest(stage.parent / dst.name))
+            record = json.dumps(dict(folder=folder.name, files=plan)).encode()
+            if any(entry["old"] for entry in plan.values()):
+                atomic(folder / "mapa.json", record)
+                print(f"[KOPIA] Poprzednie wydanie zachowano w {folder}")
+            else:
+                folder.rmdir()
+            atomic(journal, record)
+            try:
+                for dst in finals:
+                    if _current(dst) != plan[dst.name]["old"]:
+                        raise OSError(f"Zmieniono plik podczas publikacji {dst.name}")
+                    os.replace(stage.parent / dst.name, dst)
+                if any(digest(dst) != plan[dst.name]["new"] for dst in finals):
+                    raise OSError("Niepełna publikacja")
+                journal.unlink()
+            except BaseException:
+                _recover(journal, finals, interrupted=True)
+                raise

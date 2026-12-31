@@ -181,22 +181,22 @@ def main():
     if args.task == "dict":
         run([get_python("tools"), "-X", "utf8", ENGINE, "--download-dicts"])
         return
-    if args.task == "fix":
-        source = select_file(args.path, ".md")
-        print("Wybrano", source)
-        note = choice("Przypisy: 1 przy tekście, 2 na końcu", {"1", "2"}, "1")
-        kind, mode, index = "tools", None, None
-        cmd = ["--footnotes", "bottom" if note == "1" else "end", "--fix-file", source]
-    else:
-        import ocr_menu
-        try:
+    import ocr_menu
+    try:
+        if args.task == "fix":
+            source = select_file(args.path, ".md")
+            print("Wybrano", source)
+            note = choice("Przypisy: 1 przy tekście, 2 na końcu", {"1", "2"}, "1")
+            kind, mode, index = "tools", None, None
+            cmd = ["--footnotes", "bottom" if note == "1" else "end", "--fix-file", source]
+        else:
             kind, mode, index, cmd = ocr_menu.prepare(args.task, args.path, BASE, engine)
-        except ocr_menu.Cancelled:
-            print("  Anulowano. Nie uruchomiono zadania.")
-            return
-        except EOFError:
-            print("  Przerwano wybór. Nie uruchomiono zadania.", file=sys.stderr)
-            sys.exit(130)
+    except ocr_menu.Cancelled:
+        print("  Anulowano. Nie uruchomiono zadania.")
+        return
+    except EOFError:
+        print("  Przerwano wybór. Nie uruchomiono zadania.", file=sys.stderr)
+        sys.exit(130)
     py = get_python(kind, mode, index)
     print(f"Środowisko {py}")
     if kind != "tools":

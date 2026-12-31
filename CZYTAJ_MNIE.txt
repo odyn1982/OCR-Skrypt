@@ -1,9 +1,28 @@
+Wydanie v23
+
+W Windows x64 możesz uruchomić OCR-Skrypt.exe z rozpakowanej paczki.
+Przekazuje PDF lub MD do menu AUTO. Wymaga Pythona 3.11 lub 3.12.
+Zachowaj folder programu oraz kopię oryginału. Po aktualizacji
+program odczyta strony na nowo. Zmienił się format danych wznowienia.
+
+W historii każda kopia ma nazwę wynik.md, wynik.html lub wynik.epub.
+Plik mapa.json zawiera nazwy docelowe i sumy obu wersji. Jeśli pojawi
+się pending.json, pozostaw go wraz z historią. Przy kolejnej publikacji
+program sprawdzi stan plików i spróbuje odzyskać spójny komplet.
+Po awarii nie rozpowszechniaj plików przed zakończeniem tej kontroli.
+Przy ręcznej zmianie pliku program odmówi automatycznego odtworzenia.
+
+Limit jednego renderu PDF wynosi 24 mln pikseli, także dla szczegółów.
+Zmienna OCR_MAX_PIXELS ustala ten limit. Większy obraz wymaga więcej RAM.
+Korekta MD do innego katalogu kopiuje lokalne obrazy do ocr-images.
+Nie usuwaj go, jeśli korzystasz z wynikowego Markdownu.
+
 OCR-Skrypt • polski OCR na Windows x64
 ======================================
 
 Pierwsze uruchomienie
 
-1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR22.
+1. Rozpakuj cały ZIP do nowego folderu z prawem zapisu, np. C:\OCR23.
    Zachowaj katalogi tests i slownik_pl. Zainstaluj Python 3.12 x64
    z programem uruchamiającym py. Obsługiwany jest też Python 3.11.
 2. Przeciągnij PDF na START_OCR_AUTO.bat albo uruchom skrypt bez pliku.
@@ -157,4 +176,4 @@ Sprawdź na skanie ostrzeżenia, tabele, ilustracje, kolumny oraz przypisy.
 Po zakończeniu pracy program podaje numery stron do sprawdzenia. W tekście
 wyszukaj słowa „wymaga sprawdzenia na skanie” oraz „do sprawdzenia”.
 Nie każda kreska jest granicą przypisu i nie każdy dywiz dzieli wyraz.
-Opis zmian i testów znajduje się w docs\WYDANIE-v22.md.
+Opis zmian i testów znajduje się w docs\WYDANIE-v23.md.

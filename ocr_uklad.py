@@ -939,18 +939,15 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
     note_y = min((block[0] for block in table_blocks if "footnote-sep" in block[1]), default=None)
     body = [it for it in items if note_y is None or it[0] <= note_y]
     note_rows = group_rows([it for it in items if note_y is not None and it[0] > note_y])
-    # Usuwamy tylko odizolowane numery stron. Tresc dolnej strefy jest chroniona.
-    body = [it for it in body if not (PAGE_NUMBER.fullmatch(ocr_kroj.bare(it[2])) and (
-        it[0] < .10 * img_h or (note_y is None and it[0] > .93 * img_h)))]
+    # Rozpoznany numer może należeć do sąsiedniej etykiety. Decyduje seria stron po złożeniu wierszy.
+    detached_number = None
     if len(note_rows) > 1 and len(note_rows[-1]) == 1 and PAGE_NUMBER.fullmatch(ocr_kroj.bare(note_rows[-1][0][2])):
         # Numer strony pod przypisami stoi poza ich lewym marginesem albo w wiekszym odstepie.
         last, above = note_rows[-1][0], note_rows[:-1]
         starts = [row[0][0] for row in above]
         pitch = min((b - a for a, b in zip(starts, starts[1:])), default=.016 * img_h)
         if last[1] - min(row[0][1] for row in above) > 22 or last[0] - starts[-1] > 1.8 * pitch:
-            note_rows.pop()
-    if not body and not table_blocks:
-        body = items
+            detached_number = note_rows.pop()[0][2]
     streams = reading_order(body, [b for b in table_blocks if note_y is None or b[0] < note_y], img_h)
     if note_y is not None:
         streams.append((note_rows, [b for b in table_blocks if b[0] >= note_y]))
@@ -1026,9 +1023,7 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
                 # Numer strony. Liczba przy lewym marginesie, bez odstepu od tresci, moze byc koncem akapitu.
                 # O niej rozstrzygnie dopiero numeracja calej ksiazki.
                 flush_para()
-                other = lines[i - 1] if i else lines[1] if len(lines) > 1 else None
-                if not (pitch and other and (abs(y - other.y) > 1.5 * pitch or x - margin > 40)):
-                    blocks.append(plain)
+                blocks.append(line_txt)
                 continue
 
             # Podpis tabeli, rysunku lub zrodlo (rowniez z dwukropkiem, np. Zródio:, Źródło:) zawsze jako osobny akapit
@@ -1131,6 +1126,7 @@ def assemble_page_markdown(items: list[tuple], img_h: int, table_blocks: list[tu
             para_lines.append(indented)
             if is_contents_line(rows[i]):
                 flush_para()
-
     flush_para()
+    if detached_number is not None:
+        blocks.append(format_footnote_para(detached_number))
     return "\n\n".join(blocks)

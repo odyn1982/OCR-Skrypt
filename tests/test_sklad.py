@@ -148,7 +148,7 @@ class NumerStrony(unittest.TestCase):
         for x, y in ((820, 2430), (1450, 2430), (100, 2430)):
             with self.subTest(x=x):
                 self.assertEqual(self.noty(ramka(2200, 100, "1 Nota druga.", 900, 28), ramka(2234, 100, "ciąg dalszy, s. 12.", 700, 28),
-                                           ramka(y, x, "45", 40, 28)), ["Nota druga. ciąg dalszy, s. 12."])
+                                           ramka(y, x, "45", 40, 28)), ["Nota druga. ciąg dalszy, s. 12.", "45"])
 
     def test_liczba_konczaca_note_pozostaje(self):
         self.assertEqual(self.noty(ramka(2200, 100, "1 Zob. Kowalski, Dzieje, s. 12, 15,", 1400, 28),

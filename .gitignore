@@ -1,4 +1,5 @@
 .ocr-env/
+/OCR-Skrypt.exe
 .venv*/
 __pycache__/
 *.pyc

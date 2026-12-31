@@ -2,7 +2,7 @@
 import re
 
 from ocr_kroj import BOLD, ITALIC, SUP, SUP_END, bare
-from ocr_text import SEP, join_word
+from ocr_text import SEP, join_word, unit_power
 
 NOTE_OPEN = '<p class="footnote">'
 NOTE_START = re.compile(rf'({NOTE_OPEN})(?:<sup>([^<]*)</sup> ?)?')
@@ -64,7 +64,7 @@ def _number_notes(notes, refs):
 
 def _settle_page(body, numbers):
     """Zamień znaki w indeksie górnym na odsyłacze. Pęknięte litery i cudzysłowy zostaw bez zmian."""
-    marks = list(MARKED.finditer(body))
+    marks = [m for m in MARKED.finditer(body) if not unit_power(body, m.start(), m[1])]
     plain = MARKED.sub(lambda m: m[1], body)
     values = [int(m[1]) if m[1].isdigit() else None for m in marks]
     chosen, rest = {}, []
@@ -106,7 +106,8 @@ def settle_notes(pages):
     """Uzupełnij numery not i odsyłaczy na surowych stronach książki."""
     pages = _join_continued(pages)
     notes = _notes(pages)
-    refs = [{int(m[1]) for m in MARKED.finditer(page) if m[1].isdigit()} for page in pages]
+    refs = [{int(m[1]) for m in MARKED.finditer(page) if m[1].isdigit()
+             and not unit_power(page, m.start(), m[1])} for page in pages]
     _number_notes(notes, refs)
     queue, out = iter(notes), []
     for index, page in enumerate(pages):
@@ -121,7 +122,9 @@ def settle_notes(pages):
         page = re.sub(rf"""(<sup>\d+</sup> [{BOLD}{ITALIC}]*)["”'’*]\s+""", r"\1", page)
         split = re.search(SEP, page)
         cut = split.start() if split else len(page)
-        # Odsyłacz stoi przy wyrazie. Przecinek między cudzysłowem a numerem to źle odczytany cudzysłów.
-        body = re.sub(r'(?:(?<=["”»)\]]),)?(?<=\S) +(?=<sup>\d+</sup>(?:[\s.,;:!?)]|$))', "", _settle_page(page[:cut], numbers))
+        # Zachowaj interpunkcję autora. Wyjątkiem jest podwójna interpunkcja przed końcem zdania.
+        body = _settle_page(page[:cut], numbers)
+        body = re.sub(r'(?<=["”»)\]]), +(?=<sup>\d+</sup>\.)', "", body)
+        body = re.sub(r'(?<=\S) +(?=<sup>\d+</sup>(?:[\s.,;:!?)]|$))', "", body)
         out.append(body + _settle_page(page[cut:], []))
     return out

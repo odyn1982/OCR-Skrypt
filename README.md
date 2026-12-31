@@ -6,6 +6,8 @@ Program dla Windows przekształca skan książki w PDF w pliki Markdown, HTML do
 2. Przygotuj Python 3.12 x64 i przeciągnij PDF na `START_OCR_AUTO.bat`. Pierwsza instalacja oraz pobranie modeli wymagają dostępu do sieci.
 3. Naciśnij dwa razy **Enter**, aby sprawdzić pierwszą stronę przeciągniętego PDF. Porównaj wynik z oryginałem.
 
+W paczce wydania można uruchomić również `OCR-Skrypt.exe` lub przeciągnąć na niego PDF albo Markdown. Ten program dla Windows x64 otwiera menu AUTO. Potrzebuje pozostałych plików z ZIP oraz Pythona 3.11 lub 3.12. Z archiwum kodu źródłowego można go zbudować poleceniem `./build_exe.ps1` w PowerShell na Windows z .NET Framework 4.x. Próba po kompilacji to `python -B -X utf8 tests/launcher.py`.
+
 ### Menu START
 
 Wybierz test jednej strony, całą książkę, zakres stron lub korektę Markdownu. Na ekranie podsumowania wpisz numer ustawienia, aby je zmienić. **Enter** zatwierdza zaznaczoną opcję, a na podsumowaniu uruchamia zadanie. **W** wraca o krok, **Q** zamyka menu. Możesz także przeciągnąć plik MD na dowolny skrypt START, aby przejść do korekty.
@@ -29,6 +31,8 @@ Miejsca, których model nie odczytał, są oznaczone w tekście słowami „wyma
 Do ponownej korekty Markdownu użyj `POPRAW_SLOWNIKIEM.bat`. Zachowaj katalogi robocze, zwłaszcza jeśli Markdown odwołuje się do lokalnych ilustracji. Przy przejściu z v18 wykonaj nowy odczyt PDF.
 
 - [Instrukcja, tryby pracy, wznawianie i CLI](CZYTAJ_MNIE.txt)
+- [Wydanie v23](docs/WYDANIE-v23.md)
+- [Audyt v22](docs/audyt-v22/RAPORT.md) i [raport wdrożenia poprawek](docs/audyt-v22/POPRAWKI.md)
 - [Zmiany i testy wydania v22](docs/WYDANIE-v22.md)
 - [Audyt v21 i stan napraw](docs/audyt-v21/RAPORT.md)
 - [Menu START, wydanie v21](docs/WYDANIE-v21.md)

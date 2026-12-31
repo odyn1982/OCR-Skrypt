@@ -55,6 +55,19 @@ class Dywizy(unittest.TestCase):
                 self.assertEqual(gotowe([wiersze("Tu " + left, right + " dalej.")]), f"Tu {word} dalej.")
                 self.assertEqual(gotowe(["Tu " + left, right + " dalej."]), f"Tu {word} dalej.")
 
+    def test_nazwiska_na_poczatku_i_po_wyroznieniu(self):
+        for name in ("Ranke", "Amette"):
+            for line in (f"{name} opisał historię Europy.", f"Autor {name} pisał.", f"**{name}** opisał historię Europy."):
+                self.assertIn(name, corrector.correct_markdown(line)[0])
+        self.assertIn("przełożony1", corrector.correct_markdown("przelożony1")[0])
+
+    def test_granica_strony_i_wiersza(self):
+        for left, right, expected in (("pro-", "ces", "proces"), ("przełożony-", "podwładny", "przełożony-podwładny"),
+                                      ("mikro-", "czujnik", "mikroczujnik"), ("Ping-", "pong", "Ping-pong"),
+                                      ("Bielsko-", "Biała", "Bielsko-Biała")):
+            for pages in ([wiersze("Tu " + left, right + " dalej.")], ["Tu " + left, right + " dalej."]):
+                self.assertEqual(gotowe(pages), f"Tu {expected} dalej.")
+
     def test_przeniesienie_ze_zgubionym_znakiem(self):
         """Wyraz łączy się także wtedy, gdy całość ma jeszcze zgubiony polski znak, a części znaczą coś osobno."""
         for left, right, word in (("nasta-", "pią", "nastąpią"), ("czysto-", "sci", "czystości"), ("gwał-", "townosć", "gwałtowność")):
